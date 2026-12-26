@@ -1,4 +1,4 @@
-﻿--!strict
+--!strict
 -- ClientBootstrap.client.luau
 -- Single client entry point for NEON RELIC RUN: THE LOST DIMENSIONS.
 
@@ -14,17 +14,27 @@ end
 local WorldVFXController = require(Controllers.WorldVFXController)
 local CollectibleVFXController = require(Controllers.CollectibleVFXController)
 local HUDController = require(Controllers.HUDController)
+local ProgressionUIController = require(Controllers.ProgressionUIController)
 local MovementController = require(Controllers.MovementController)
 
 WorldVFXController.Init()
 CollectibleVFXController.Init()
 HUDController.Init()
+local screenGui = HUDController.GetScreenGui()
+if screenGui then
+	ProgressionUIController.Init(screenGui, remotes)
+	HUDController.BindTabCallback(function(tabName: string)
+		ProgressionUIController.OpenTab(tabName)
+	end)
+end
 MovementController.Init(remotes, HUDController)
 
 local portalTransition = remotes:WaitForChild("PortalTransition") :: RemoteEvent
 local notify = remotes:WaitForChild("Notify") :: RemoteEvent
 local collectibleClaimed = remotes:WaitForChild("CollectibleClaimed") :: RemoteEvent
 local bossState = remotes:WaitForChild("BossState") :: RemoteEvent
+local syncProgression = remotes:WaitForChild("SyncProgression") :: RemoteEvent
+local openStationModal = remotes:WaitForChild("OpenStationModal") :: RemoteEvent
 
 portalTransition.OnClientEvent:Connect(function(title: string, subtitle: string)
 	HUDController.PlayPortalTransition(title, subtitle)
@@ -42,9 +52,16 @@ bossState.OnClientEvent:Connect(function(visible: boolean, name: string, hp: num
 	HUDController.SetBossState(visible, name, hp, maxHp)
 end)
 
+syncProgression.OnClientEvent:Connect(function(snapshot: any)
+	ProgressionUIController.OnProgressionSynced(snapshot)
+end)
+
+openStationModal.OnClientEvent:Connect(function(tabName: string)
+	ProgressionUIController.OpenTab(tabName)
+end)
+
 task.delay(1.1, function()
 	HUDController.ShowToast("Welcome to The Neon Sanctuary! Step into the Crystal Kingdom portal ahead.", "info")
 end)
 
-print("[NeonRelicRun] Client Phase 2 initialized cleanly.")
-
+print("[NeonRelicRun] Client Phase 3 initialized cleanly.")

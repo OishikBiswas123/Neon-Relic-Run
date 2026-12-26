@@ -1,4 +1,4 @@
-﻿--!strict
+--!strict
 -- CollectibleVFXController.luau
 -- Smoothly rotates/bobs collectibles client-side and hides claimed pickups per player
 -- (so in multiplayer every player can collect their own Relic Energy & Crystal Fragments!).
@@ -111,4 +111,3 @@ function CollectibleVFXController.Init()
 end
 
 return CollectibleVFXController
-

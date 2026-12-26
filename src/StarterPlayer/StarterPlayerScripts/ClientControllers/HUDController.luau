@@ -1,4 +1,4 @@
-﻿--!strict
+--!strict
 -- HUDController.luau
 -- Builds and drives the responsive Neon Futuristic MainHUD.
 
@@ -34,6 +34,7 @@ local bossHPFill: Frame? = nil
 local bossHPText: TextLabel? = nil
 
 local onDashRequested: (() -> ())? = nil
+local onOpenTab: ((string) -> ())? = nil
 local toastToken = 0
 
 local function makeCorner(parent: Instance, radius: UDim)
@@ -176,6 +177,14 @@ end
 
 function HUDController.BindDashCallback(cb: () -> ())
 	onDashRequested = cb
+end
+
+function HUDController.BindTabCallback(cb: (string) -> ())
+	onOpenTab = cb
+end
+
+function HUDController.GetScreenGui(): ScreenGui?
+	return screenGui
 end
 
 function HUDController.SetBossState(visible: boolean, name: string, hp: number, maxHp: number)
@@ -432,7 +441,7 @@ function HUDController.Init()
 	-- === LEFT SIDE RAIL: Navigation Buttons ===
 	local sideRail = Instance.new("Frame")
 	sideRail.Name = "SideRail"
-	sideRail.Size = UDim2.new(0, 134, 0, 200)
+	sideRail.Size = UDim2.new(0, 134, 0, 240)
 	sideRail.AnchorPoint = Vector2.new(0, 0.5)
 	sideRail.Position = UDim2.new(0, 20, 0.52, 0)
 	sideRail.BackgroundTransparency = 1
@@ -447,33 +456,35 @@ function HUDController.Init()
 			Label = "WORLDS",
 			Color = Theme.Colors.Cyan,
 			OnClick = function()
-				local lines = {}
-				for _, d in ipairs(DimensionsConfig) do
-					local tag = d.UnlockedByDefault and "[OPEN]" or "[LOCKED]"
-					table.insert(lines, string.format("%d. %s %s — %s", d.Order, d.Name, tag, d.UnlockRequirementText))
-				end
-				showModal("LOST DIMENSIONS", table.concat(lines, "\n\n"))
+				if onOpenTab then onOpenTab("WORLDS") end
+			end,
+		},
+		{
+			Label = "UPGRADES",
+			Color = Theme.Colors.Blue,
+			OnClick = function()
+				if onOpenTab then onOpenTab("UPGRADES") end
 			end,
 		},
 		{
 			Label = "MISSIONS",
 			Color = Theme.Colors.Green,
 			OnClick = function()
-				showModal("DAILY MISSIONS", "Missions & Star Token rewards arrive in Phase 3.\n\nExplore The Neon Sanctuary and step through the Crystal Kingdom portal straight ahead!")
+				if onOpenTab then onOpenTab("MISSIONS") end
 			end,
 		},
 		{
 			Label = "PETS",
 			Color = Theme.Colors.Pink,
 			OnClick = function()
-				showModal("PET SANCTUARY", "Collectible companions (Crystal Bunny, Electric Fox, Cyber Dragon, Ancient Relic Guardian & more) unlock in Phase 3.")
+				if onOpenTab then onOpenTab("PETS") end
 			end,
 		},
 		{
 			Label = "COLLECTION",
 			Color = Theme.Colors.Purple,
 			OnClick = function()
-				showModal("RELIC COLLECTION", "Your Relic Museum & achievement index will track every Relic Fragment and hidden treasure starting in Phase 2–3.")
+				if onOpenTab then onOpenTab("COLLECTION") end
 			end,
 		},
 	}
@@ -833,4 +844,3 @@ function HUDController.Init()
 end
 
 return HUDController
-

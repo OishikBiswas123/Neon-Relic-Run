@@ -1,4 +1,4 @@
-﻿--!strict
+--!strict
 -- WorldVFXController.luau
 -- Runs silky 60fps client-side environmental animations in The Neon Sanctuary.
 -- Streaming-safe: uses WaitForChild + dynamic registration.
@@ -148,4 +148,3 @@ function WorldVFXController.Init()
 end
 
 return WorldVFXController
-

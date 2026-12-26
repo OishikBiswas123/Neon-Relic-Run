@@ -1,4 +1,4 @@
-﻿--!strict
+--!strict
 -- ThemeConfig.luau
 -- Single source of truth for NEON RELIC RUN: THE LOST DIMENSIONS visual palette.
 
@@ -40,4 +40,3 @@ local ThemeConfig = {
 }
 
 return table.freeze(ThemeConfig)
-

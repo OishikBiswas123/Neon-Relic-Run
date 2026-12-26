@@ -1,4 +1,4 @@
-﻿--!strict
+--!strict
 -- MovementController.luau
 -- Responsive Double Jump + Neon Dash with VFX, cross-platform InputActionSystem,
 -- and multiplayer VFX playback.
@@ -108,7 +108,8 @@ function MovementController.TriggerDash()
 		return
 	end
 	local now = os.clock()
-	if now - lastDashTime < GameConfig.Movement.DashCooldown then
+	local cd = (localPlayer:GetAttribute("DashCooldown") or GameConfig.Movement.DashCooldown) :: number
+	if now - lastDashTime < cd then
 		return
 	end
 	lastDashTime = now
@@ -127,7 +128,7 @@ function MovementController.TriggerDash()
 	dir = dir.Unit
 
 	if hudRef then
-		hudRef.TriggerDashCooldown(GameConfig.Movement.DashCooldown)
+		hudRef.TriggerDashCooldown(cd)
 	end
 	if requestDashRemote then
 		requestDashRemote:FireServer(dir)
@@ -179,7 +180,8 @@ local function onJumpRequest()
 	end
 
 	local vel = hrp.AssemblyLinearVelocity
-	hrp.AssemblyLinearVelocity = Vector3.new(vel.X, GameConfig.Movement.DoubleJumpVelocity, vel.Z)
+	local djVel = (localPlayer:GetAttribute("DoubleJumpVelocity") or GameConfig.Movement.DoubleJumpVelocity) :: number
+	hrp.AssemblyLinearVelocity = Vector3.new(vel.X, djVel, vel.Z)
 	spawnJumpRing(hrp.Position - Vector3.new(0, 2.5, 0), Theme.Colors.Cyan)
 end
 
@@ -228,7 +230,7 @@ function MovementController.Init(remotes: Folder, hudController: any)
 	-- Cross-platform double jump (Keyboard Space, Gamepad A, Mobile native Jump button)
 	UserInputService.JumpRequest:Connect(onJumpRequest)
 
-	-- Track grounded state for coyote time
+	-- Track grounded state for coyote time + Energy Glide (once unlocked!)
 	RunService.Heartbeat:Connect(function()
 		if isGrounded() then
 			lastGroundedTime = os.clock()
@@ -237,6 +239,11 @@ function MovementController.Init(remotes: Folder, hudController: any)
 				if hudRef then
 					hudRef.SetDoubleJumpReady(true)
 				end
+			end
+		elseif localPlayer:GetAttribute("HasGlide") == true and hrp and humanoid then
+			if UserInputService:IsKeyDown(Enum.KeyCode.Space) and hrp.AssemblyLinearVelocity.Y < -11 then
+				local v = hrp.AssemblyLinearVelocity
+				hrp.AssemblyLinearVelocity = Vector3.new(v.X, -11, v.Z)
 			end
 		end
 	end)
@@ -260,4 +267,3 @@ function MovementController.Init(remotes: Folder, hudController: any)
 end
 
 return MovementController
-

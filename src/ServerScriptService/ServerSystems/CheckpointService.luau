@@ -1,4 +1,4 @@
-﻿--!strict
+--!strict
 -- CheckpointService.luau
 -- Reusable server-authoritative checkpoint manager across dimensions.
 
@@ -89,4 +89,3 @@ function CheckpointService.Init(remotes: Folder)
 end
 
 return CheckpointService
-

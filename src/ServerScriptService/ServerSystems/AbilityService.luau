@@ -1,4 +1,4 @@
-﻿--!strict
+--!strict
 -- AbilityService.luau
 -- Server-authoritative cooldown check for Dash + multiplayer VFX broadcast.
 
@@ -44,4 +44,3 @@ function AbilityService.Init(remotes: Folder)
 end
 
 return AbilityService
-

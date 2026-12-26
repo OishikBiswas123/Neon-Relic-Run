@@ -1,4 +1,4 @@
-﻿--!strict
+--!strict
 -- RemoteNames.luau
 -- Single registry of RemoteEvent names created by Server Bootstrap.
 
@@ -10,7 +10,13 @@ local RemoteNames = {
 	Notify = "Notify",
 	CollectibleClaimed = "CollectibleClaimed",
 	BossState = "BossState",
+	SyncProgression = "SyncProgression",
+	RequestUpgrade = "RequestUpgrade",
+	RequestAdoptPet = "RequestAdoptPet",
+	RequestEquipPet = "RequestEquipPet",
+	RequestUnequipPet = "RequestUnequipPet",
+	RequestClaimMission = "RequestClaimMission",
+	OpenStationModal = "OpenStationModal",
 }
 
 return table.freeze(RemoteNames)
-

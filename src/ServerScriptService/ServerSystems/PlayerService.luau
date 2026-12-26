@@ -1,4 +1,4 @@
-﻿--!strict
+--!strict
 -- PlayerService.luau
 -- Manages initial replicated player stats, safe spawning, and void-fall recovery.
 
@@ -96,4 +96,3 @@ function PlayerService.Init()
 end
 
 return PlayerService
-

@@ -1,4 +1,4 @@
-﻿--!strict
+--!strict
 -- DimensionsConfig.luau
 -- Single source of truth for the 6 Lost Dimensions.
 
@@ -102,4 +102,3 @@ local DimensionsConfig = {
 }
 
 return table.freeze(DimensionsConfig)
-
