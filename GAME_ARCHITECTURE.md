@@ -23,7 +23,7 @@ ServerScriptService
 ├── Bootstrap               # Single entry point that initializes services in dependency order
 └── ServerSystems
     ├── SecurityService     # Rate limiting, sanity checks, server-authoritative validation
-    ├── DataService         # UserId-keyed DataStore persistence, retries, validation, autosave, UTC daily reset, memory fallback
+    ├── DataService         # UserId-keyed DataStore persistence: UpdateAsync envelopes, session leases/version checks, retries, validation, coalesced saves, autosave, UTC daily reset, memory fallback
     ├── PlayerService       # Player loading, spawn/respawn, attribute seeding, checkpoint & void safety
     ├── CurrencyService     # Relic Energy, Star Tokens, Dimension Fragments, XP/Level-Up, daily progress tracking
     ├── PortalService       # Server-validated dimension portal entry/return + "Open" station prompts
@@ -96,5 +96,5 @@ Workspace
   - Per-player rate limit (`SecurityService`)
   - Proximity to interactive objects (portals, stations)
   - Unlock eligibility from server-owned player state
-- DataStore keys use `NRR_Player_<UserId>` for automated RTBF compliance, with retry loops, value validation/reconciliation against `ReplicatedStorage.Configurations`, serialized saves, load-failure save blocking, autosave, and `BindToClose`. Unpublished local Studio places use an explicit in-memory fallback because cloud DataStores require a published place.
+- DataStore keys use `NRR_Player_<UserId>` for automated RTBF compliance. Each record is stored in an `NRR_Envelope_v1` wrapper with a per-session lease and save version; writes use `UpdateAsync` and are rejected if the lease owner/version no longer matches, preventing cross-server concurrent sessions from overwriting newer progress. The wrapper also provides retry loops, value validation/reconciliation against `ReplicatedStorage.Configurations`, serialized/coalesced same-server saves, load-failure save blocking, autosave, bounded final-save retries, and `BindToClose` waiting for pending saves. Legacy raw saves are migrated on first claim. Unpublished local Studio places use an explicit in-memory fallback because cloud DataStores require a published place.
 - Clients only receive deep-copied progression snapshots; all currency, XP, upgrades, pet adoption/equip, missions, and boss rewards are server-authoritative and synchronized after mutation.

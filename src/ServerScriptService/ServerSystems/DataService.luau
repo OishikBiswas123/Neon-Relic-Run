@@ -1,11 +1,12 @@
 --!strict
 -- DataService.luau
 -- Server-authoritative progression persistence using UserId-keyed DataStoreService
--- (RTBF-compliant) with retry, validation, serialized saves, autosave, BindToClose,
--- daily mission rollover tracking, and a safe in-memory fallback for unpublished
--- local Studio places.
+-- (RTBF-compliant) with retries, validation, serialized saves, session leases,
+-- autosave, BindToClose, daily mission rollover tracking, and a safe in-memory
+-- fallback for unpublished local Studio places.
 
 local DataStoreService = game:GetService("DataStoreService")
+local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -19,6 +20,11 @@ local DataService = {}
 
 local DATA_VERSION = 2
 local STORE_NAME = "NeonRelicRun_PlayerData_v1"
+local ENVELOPE_FORMAT = "NRR_Envelope_v1"
+local LEASE_DURATION_SECONDS = 180
+local LEASE_CLAIM_ATTEMPTS = 6
+local LEASE_CLAIM_WAIT = 0.6
+local FINAL_SAVE_DELAYS = { 0, 1, 3 }
 local MAX_SAFE_INT = 1_000_000_000_000
 local MAX_LEVEL = 1000
 local MAX_OWNED_PETS = 1000
@@ -52,6 +58,16 @@ export type PlayerData = {
 	FoundSecret: number,
 	DailyDayKey: string,
 	DailyProgress: DailyProgress,
+}
+
+type SessionMeta = {
+	SessionId: string,
+	SaveVersion: number,
+	Blocked: boolean,
+	Saving: boolean,
+	Dirty: boolean,
+	Leaving: boolean,
+	LastSaveOk: boolean?,
 }
 
 local upgradeMaxLevel: { [string]: number } = {}
@@ -90,11 +106,11 @@ if isPublished then
 end
 
 local sessions: { [number]: PlayerData } = {}
-local loadingUsers: { [number]: boolean } = {}
-local saveBlocked: { [number]: boolean } = {}
-local saveBusy: { [number]: boolean } = {}
-local saveDirty: { [number]: boolean } = {}
+local sessionMeta: { [number]: SessionMeta } = {}
+local loadingUsers: { [number]: Player } = {}
+local removedPlayers: { [number]: Player } = {}
 local memoryStore: { [string]: any } = {}
+local pendingSaves = 0
 
 local syncRemote: RemoteEvent? = nil
 local notifyRemote: RemoteEvent? = nil
@@ -255,6 +271,187 @@ local function reconcile(raw: any): PlayerData
 	return base
 end
 
+local function isEnvelope(raw: any): boolean
+	return typeof(raw) == "table" and raw.Format == ENVELOPE_FORMAT and typeof(raw.Data) == "table"
+end
+
+local function parseStored(raw: any): (any, string?, number, number)
+	if isEnvelope(raw) then
+		local owner: string? = nil
+		if typeof(raw.LeaseOwner) == "string" and raw.LeaseOwner ~= "" then
+			owner = raw.LeaseOwner
+		end
+		local expiresAt = 0
+		if typeof(raw.LeaseExpiresAt) == "number" then
+			expiresAt = raw.LeaseExpiresAt
+		end
+		local saveVersion = 0
+		if typeof(raw.SaveVersion) == "number" then
+			saveVersion = math.max(0, math.floor(raw.SaveVersion))
+		end
+		return raw.Data, owner, expiresAt, saveVersion
+	end
+	return raw, nil, 0, 0
+end
+
+local function buildEnvelope(data: any, leaseOwner: string, leaseExpiresAt: number, saveVersion: number): any
+	return {
+		Format = ENVELOPE_FORMAT,
+		Data = deepCopy(data),
+		LeaseOwner = leaseOwner,
+		LeaseExpiresAt = leaseExpiresAt,
+		SaveVersion = saveVersion,
+		UpdatedAt = os.time(),
+	}
+end
+
+local function readStoredValue(key: string): (boolean, any)
+	if useCloudDataStore and dataStore then
+		local lastError: any = nil
+		for attempt = 1, 4 do
+			local ok, result = pcall(function()
+				return dataStore:GetAsync(key)
+			end)
+			if ok then
+				return true, result
+			end
+			lastError = result
+			if attempt < 4 then
+				task.wait(0.5 * attempt)
+			end
+		end
+		warn("[DataService] GetAsync failed for " .. key .. ": " .. tostring(lastError))
+		return false, lastError
+	end
+	if not isPublished then
+		local stored = memoryStore[key]
+		if stored ~= nil then
+			return true, deepCopy(stored)
+		end
+		return true, nil
+	end
+	return false, "DataStore unavailable"
+end
+
+local function updateStoredValue(key: string, transform: (any) -> any): (boolean, any, any)
+	if useCloudDataStore and dataStore then
+		local lastError: any = nil
+		for attempt = 1, 3 do
+			local ok, result = pcall(function()
+				return dataStore:UpdateAsync(key, function(current: any)
+					return transform(current)
+				end)
+			end)
+			if ok then
+				return true, result, nil
+			end
+			lastError = result
+			if attempt < 3 then
+				task.wait(0.6 * attempt)
+			end
+		end
+		warn("[DataService] UpdateAsync failed for " .. key .. ": " .. tostring(lastError))
+		return false, nil, lastError
+	end
+	if not isPublished then
+		local current = memoryStore[key]
+		if current ~= nil then
+			current = deepCopy(current)
+		end
+		local ok, nextValue = pcall(transform, current)
+		if not ok then
+			warn("[DataService] In-memory update failed for " .. key .. ": " .. tostring(nextValue))
+			return false, nil, nextValue
+		end
+		if nextValue ~= nil then
+			memoryStore[key] = deepCopy(nextValue)
+		end
+		return true, deepCopy(nextValue), nil
+	end
+	return false, nil, "DataStore unavailable"
+end
+
+local function claimLease(key: string, sessionId: string): (string, any, any)
+	local conflict = false
+	local ok, result, err = updateStoredValue(key, function(current: any)
+		conflict = false
+		local data, owner, expiresAt, saveVersion = parseStored(current)
+		local now = os.time()
+		if owner ~= nil and owner ~= sessionId and expiresAt > now then
+			conflict = true
+			return nil
+		end
+		if typeof(data) ~= "table" then
+			data = defaultData()
+		end
+		return buildEnvelope(data, sessionId, now + LEASE_DURATION_SECONDS, saveVersion + 1)
+	end)
+	if not ok then
+		return "error", nil, err
+	end
+	if conflict or result == nil then
+		return "conflict", nil, nil
+	end
+	return "ok", result, nil
+end
+
+local function acquireLease(key: string, sessionId: string): (string, any, any)
+	local lastStatus = "error"
+	local lastError: any = nil
+	for attempt = 1, LEASE_CLAIM_ATTEMPTS do
+		local status, envelope, err = claimLease(key, sessionId)
+		if status ~= "conflict" then
+			return status, envelope, err
+		end
+		lastStatus = status
+		lastError = err
+		if attempt < LEASE_CLAIM_ATTEMPTS then
+			task.wait(LEASE_CLAIM_WAIT)
+		end
+	end
+	return lastStatus, nil, lastError
+end
+
+local function persistSnapshot(userId: number, meta: SessionMeta, snapshot: any, releaseLease: boolean): string
+	local key = getStoreKey(userId)
+	local conflict = false
+	local ok, result = updateStoredValue(key, function(current: any)
+		conflict = false
+		if not isEnvelope(current) then
+			conflict = true
+			return nil
+		end
+		local owner = current.LeaseOwner
+		local saveVersion = -1
+		if typeof(current.SaveVersion) == "number" then
+			saveVersion = math.max(0, math.floor(current.SaveVersion))
+		end
+		if typeof(owner) ~= "string" or owner ~= meta.SessionId or saveVersion < meta.SaveVersion then
+			conflict = true
+			return nil
+		end
+		local now = os.time()
+		local nextOwner = meta.SessionId
+		local nextExpiry = now + LEASE_DURATION_SECONDS
+		if releaseLease then
+			nextOwner = ""
+			nextExpiry = 0
+		end
+		return buildEnvelope(snapshot, nextOwner, nextExpiry, saveVersion + 1)
+	end)
+	if not ok then
+		return "error"
+	end
+	if conflict or result == nil then
+		return "conflict"
+	end
+	if typeof(result) == "table" and typeof(result.SaveVersion) == "number" then
+		meta.SaveVersion = math.max(0, math.floor(result.SaveVersion))
+		return "ok"
+	end
+	return "error"
+end
+
 function DataService.GetDayKey(): string
 	return getUtcDayKey()
 end
@@ -338,132 +535,240 @@ function DataService.SyncClient(player: Player)
 	})
 end
 
-local function readStoredValue(key: string): (boolean, any)
-	if useCloudDataStore and dataStore then
-		local lastError: any = nil
-		for attempt = 1, 4 do
-			local ok, result = pcall(function()
-				return dataStore:GetAsync(key)
-			end)
-			if ok then
-				return true, result
-			end
-			lastError = result
-			if attempt < 4 then
-				task.wait(0.5 * attempt)
-			end
-		end
-		warn("[DataService] GetAsync failed for " .. key .. ": " .. tostring(lastError))
-		return false, lastError
+local function markSessionBlocked(userId: number, meta: SessionMeta, reason: string)
+	if meta.Leaving or sessionMeta[userId] ~= meta then
+		return
 	end
-	if not isPublished then
-		local stored = memoryStore[key]
-		if stored ~= nil then
-			return true, deepCopy(stored)
-		end
-		return true, nil
+	meta.Blocked = true
+	meta.Dirty = false
+	warn("[DataService] " .. reason .. " for user " .. tostring(userId) .. ". Saves are blocked for this session to protect existing data.")
+	local player = Players:GetPlayerByUserId(userId)
+	if player and notifyRemote then
+		notifyRemote:FireClient(player, "Cloud save conflict — progress is not being saved this session to protect your data.", "warning")
 	end
-	return false, "DataStore unavailable"
 end
 
-local function writeStoredValue(key: string, snapshot: any): boolean
-	if useCloudDataStore and dataStore then
-		local lastError: any = nil
-		for attempt = 1, 3 do
-			local ok, err = pcall(function()
-				dataStore:SetAsync(key, snapshot)
-			end)
-			if ok then
-				return true
-			end
-			lastError = err
-			if attempt < 3 then
-				task.wait(0.6 * attempt)
-			end
+local function saveFinalSnapshot(userId: number, data: PlayerData, meta: SessionMeta): string
+	if meta.Blocked then
+		return "blocked"
+	end
+	local waitStart = os.clock()
+	while meta.Saving and os.clock() - waitStart < 20 do
+		task.wait(0.05)
+	end
+	if meta.Saving then
+		warn("[DataService] Timed out waiting for in-flight save for user " .. tostring(userId))
+		return "error"
+	end
+	meta.Saving = true
+	local snapshot = deepCopy(data)
+	local status = persistSnapshot(userId, meta, snapshot, true)
+	meta.Saving = false
+	if status == "ok" then
+		meta.LastSaveOk = true
+		meta.Dirty = false
+	else
+		meta.LastSaveOk = false
+		if status == "conflict" then
+			meta.Blocked = true
+			meta.Dirty = false
+			warn("[DataService] Final save lease conflict for user " .. tostring(userId) .. " — another session owns the save lease; aborting to avoid overwriting newer data.")
 		end
-		warn("[DataService] SetAsync failed for " .. key .. ": " .. tostring(lastError))
-		return false
 	end
-	if not isPublished then
-		memoryStore[key] = snapshot
-		return true
-	end
-	return false
+	return status
 end
 
-local function saveUserData(userId: number, data: PlayerData): boolean
-	if saveBlocked[userId] then
+local function saveUserData(userId: number, data: PlayerData, final: boolean?): boolean
+	local meta = sessionMeta[userId]
+	if not meta then
 		return false
 	end
-	if isPublished and not (useCloudDataStore and dataStore) then
+	if meta.Blocked then
+		return false
+	end
+	if final == true then
+		local status = saveFinalSnapshot(userId, data, meta)
+		return status == "ok"
+	end
+	if meta.Leaving then
 		return false
 	end
 
-	if saveBusy[userId] then
-		saveDirty[userId] = true
-		local waitStart = os.clock()
-		while saveBusy[userId] and os.clock() - waitStart < 20 do
-			task.wait(0.05)
-		end
-		if saveBusy[userId] then
-			warn("[DataService] Timed out waiting for in-flight save for user " .. tostring(userId))
-			return false
-		end
+	meta.Dirty = true
+	local waitStart = os.clock()
+	while meta.Saving and os.clock() - waitStart < 20 do
+		task.wait(0.05)
+	end
+	if meta.Saving then
+		warn("[DataService] Timed out waiting for in-flight save for user " .. tostring(userId))
+		return false
+	end
+	if meta.Blocked then
+		return false
+	end
+	if not meta.Dirty then
+		return meta.LastSaveOk == true
 	end
 
-	saveBusy[userId] = true
-	local key = getStoreKey(userId)
-	local ok, result = pcall(function()
-		local allOk = true
-		repeat
-			saveDirty[userId] = false
-			local snapshot = deepCopy(data)
-			if not writeStoredValue(key, snapshot) then
-				allOk = false
-				break
+	meta.Saving = true
+	local allOk = true
+	repeat
+		meta.Dirty = false
+		local snapshot = deepCopy(data)
+		local status = persistSnapshot(userId, meta, snapshot, false)
+		if status ~= "ok" then
+			allOk = false
+			if status == "conflict" then
+				markSessionBlocked(userId, meta, "Save rejected because the session lost its save lease")
+				meta.Dirty = false
+			else
+				meta.Dirty = true
+				warn("[DataService] Save failed for user " .. tostring(userId) .. " — will retry on next save/autosave.")
 			end
-		until not saveDirty[userId]
-		return allOk
-	end)
-	saveBusy[userId] = false
-	saveDirty[userId] = nil
-	if not ok then
-		warn("[DataService] Save failed for user " .. tostring(userId) .. ": " .. tostring(result))
-		return false
+			break
+		end
+	until not meta.Dirty
+	meta.Saving = false
+	meta.LastSaveOk = allOk
+	return allOk
+end
+
+local function finalizeUserSession(userId: number, data: PlayerData, meta: SessionMeta)
+	local finalStatus = "error"
+	for _, delay in ipairs(FINAL_SAVE_DELAYS) do
+		if delay > 0 then
+			task.wait(delay)
+		end
+		if sessionMeta[userId] ~= meta then
+			finalStatus = "replaced"
+			break
+		end
+		finalStatus = saveFinalSnapshot(userId, data, meta)
+		if finalStatus == "ok" or finalStatus == "conflict" or finalStatus == "blocked" then
+			break
+		end
 	end
-	return result == true
+	if finalStatus ~= "ok" and finalStatus ~= "blocked" and finalStatus ~= "replaced" then
+		warn("[DataService] Final save did not complete for user " .. tostring(userId) .. " (" .. tostring(finalStatus) .. "). Save lease will expire automatically.")
+	end
+	if sessionMeta[userId] == meta then
+		sessionMeta[userId] = nil
+	end
+end
+
+local function releaseAbandonedLease(userId: number, snapshot: any, sessionId: string, saveVersion: number)
+	local tempMeta: SessionMeta = {
+		SessionId = sessionId,
+		SaveVersion = saveVersion,
+		Blocked = false,
+		Saving = false,
+		Dirty = false,
+		Leaving = true,
+		LastSaveOk = nil,
+	}
+	local status = persistSnapshot(userId, tempMeta, snapshot, true)
+	if status ~= "ok" then
+		warn("[DataService] Could not release abandoned load lease for user " .. tostring(userId) .. " (" .. tostring(status) .. ").")
+	end
 end
 
 local function loadPlayer(player: Player)
 	local userId = player.UserId
-	if sessions[userId] or loadingUsers[userId] then
+	if sessions[userId] then
 		return
 	end
-	loadingUsers[userId] = true
 
-	-- Wait for any previous save of this user (quick rejoin in the same server).
+	-- Wait for a previous load of this user (old Player object) or a same-server final save.
 	local waitStart = os.clock()
-	while saveBusy[userId] and os.clock() - waitStart < 20 do
+	while os.clock() - waitStart < 20 do
+		local loadingPlayer = loadingUsers[userId]
+		if loadingPlayer == player then
+			return
+		end
+		local meta = sessionMeta[userId]
+		local loadingBusy = loadingPlayer ~= nil
+		local metaBusy = meta ~= nil and (meta.Saving or meta.Leaving)
+		if not loadingBusy and not metaBusy then
+			break
+		end
 		task.wait(0.05)
 	end
-
-	local key = getStoreKey(userId)
-	local ok, loaded = readStoredValue(key)
-	if not player.Parent then
-		loadingUsers[userId] = nil
+	if sessions[userId] or loadingUsers[userId] ~= nil then
 		return
 	end
+	loadingUsers[userId] = player
 
-	local data = reconcile(loaded)
+	local key = getStoreKey(userId)
+	local sessionId = HttpService:GenerateGUID(false)
+	local status, envelope, err = acquireLease(key, sessionId)
+	local data: PlayerData
+	local saveVersion = 0
+	local blockedMessage: string? = nil
+	local removed = removedPlayers[userId] == player or not player.Parent
+
+	if status == "ok" and typeof(envelope) == "table" then
+		data = reconcile(envelope.Data)
+		if typeof(envelope.SaveVersion) == "number" then
+			saveVersion = math.max(0, math.floor(envelope.SaveVersion))
+		end
+		if removed then
+			releaseAbandonedLease(userId, data, sessionId, saveVersion)
+			if loadingUsers[userId] == player then
+				loadingUsers[userId] = nil
+			end
+			if removedPlayers[userId] == player then
+				removedPlayers[userId] = nil
+			end
+			return
+		end
+	else
+		-- Lease could not be claimed: load a read-only snapshot and block saves so
+		-- this session can never overwrite another live session or newer cloud data.
+		local readOk, loaded = readStoredValue(key)
+		local rawData: any = nil
+		if readOk then
+			rawData = parseStored(loaded)
+		end
+		data = reconcile(rawData)
+		if removed then
+			if loadingUsers[userId] == player then
+				loadingUsers[userId] = nil
+			end
+			if removedPlayers[userId] == player then
+				removedPlayers[userId] = nil
+			end
+			return
+		end
+		if status == "conflict" then
+			blockedMessage = "Cloud save is active on another server — progress will NOT be saved this session. Please rejoin later."
+		else
+			blockedMessage = "Cloud save unavailable — progress will NOT be saved this session. Please rejoin later."
+			warn("[DataService] Lease claim failed for " .. player.Name .. " (" .. tostring(userId) .. "): " .. tostring(err))
+		end
+	end
+
+	local meta: SessionMeta = {
+		SessionId = sessionId,
+		SaveVersion = saveVersion,
+		Blocked = blockedMessage ~= nil,
+		Saving = false,
+		Dirty = false,
+		Leaving = false,
+		LastSaveOk = nil,
+	}
 	sessions[userId] = data
-	loadingUsers[userId] = nil
+	sessionMeta[userId] = meta
+	if loadingUsers[userId] == player then
+		loadingUsers[userId] = nil
+	end
+	if removedPlayers[userId] == player then
+		removedPlayers[userId] = nil
+	end
 
-	if not ok then
-		-- Do not overwrite an existing cloud save with defaults.
-		saveBlocked[userId] = true
-		warn("[DataService] Load failed for " .. player.Name .. " (" .. tostring(userId) .. "). Saves are blocked for this session to protect existing data.")
+	if blockedMessage then
+		warn("[DataService] " .. blockedMessage .. " (" .. player.Name .. " / " .. tostring(userId) .. ")")
 		if notifyRemote then
-			notifyRemote:FireClient(player, "Cloud save unavailable — progress will NOT be saved this session. Please rejoin later.", "warning")
+			notifyRemote:FireClient(player, blockedMessage, "warning")
 		end
 	end
 
@@ -480,7 +785,7 @@ function DataService.SavePlayer(player: Player): boolean
 	if not d then
 		return false
 	end
-	return saveUserData(player.UserId, d)
+	return saveUserData(player.UserId, d, false)
 end
 
 function DataService.Init(remotes: Folder)
@@ -518,29 +823,51 @@ function DataService.Init(remotes: Folder)
 
 	Players.PlayerRemoving:Connect(function(player)
 		local userId = player.UserId
-		local data = sessions[userId]
-		sessions[userId] = nil
-		if data then
-			saveUserData(userId, data)
+		if loadingUsers[userId] == player then
+			removedPlayers[userId] = player
 		end
-		loadingUsers[userId] = nil
-		saveBlocked[userId] = nil
+		local data = sessions[userId]
+		local meta = sessionMeta[userId]
+		sessions[userId] = nil
+		if not data or not meta then
+			return
+		end
+		meta.Leaving = true
+		if meta.Blocked then
+			if sessionMeta[userId] == meta then
+				sessionMeta[userId] = nil
+			end
+			return
+		end
+		pendingSaves += 1
+		task.spawn(function()
+			finalizeUserSession(userId, data, meta)
+			pendingSaves -= 1
+		end)
 	end)
 
 	game:BindToClose(function()
-		local remaining = #Players:GetPlayers()
-		if remaining == 0 then
-			return
-		end
 		for _, player in ipairs(Players:GetPlayers()) do
-			task.spawn(function()
-				DataService.SavePlayer(player)
-				remaining -= 1
-			end)
+			local userId = player.UserId
+			local data = sessions[userId]
+			local meta = sessionMeta[userId]
+			if data and meta and not meta.Blocked and not meta.Leaving then
+				pendingSaves += 1
+				task.spawn(function()
+					local status = saveFinalSnapshot(userId, data, meta)
+					if status ~= "ok" and status ~= "blocked" then
+						warn("[DataService] Shutdown save did not complete for user " .. tostring(userId) .. " (" .. tostring(status) .. ").")
+					end
+					pendingSaves -= 1
+				end)
+			end
 		end
 		local start = os.clock()
-		while remaining > 0 and os.clock() - start < 25 do
+		while pendingSaves > 0 and os.clock() - start < 25 do
 			task.wait(0.1)
+		end
+		if pendingSaves > 0 then
+			warn("[DataService] BindToClose timed out with " .. tostring(pendingSaves) .. " pending save(s).")
 		end
 	end)
 

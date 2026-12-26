@@ -4,8 +4,8 @@
 **Project Folder:** `C:\Users\msi\Desktop\NeonRelicRun`  
 **GitHub Backup:** `https://github.com/OishikBiswas123/Neon-Relic-Run.git`  
 **Place File:** `Place1.rbxl` (saved locally; `src/` mirrors all 27 Studio scripts byte-for-byte)  
-**Current Phase:** **Phase 3 — Progression & Core Systems (Recovered & Hardened Locally)**  
-**Local Branch:** `phase3-recovery` — local commits only; **no GitHub push and no Roblox publish performed.**
+**Current Phase:** **Phase 3 — Progression & Core Systems (Recovered, Hardened & Pushed on `phase3-recovery`)**  
+**Branch State:** `phase3-recovery` pushed to `origin/phase3-recovery`; pull request into `main` open for review (**not merged**); `main` remains at the Phase 2 commit. **No Roblox publish performed.**
 
 ---
 
@@ -30,9 +30,10 @@
   - `UserId`-keyed keys (`NRR_Player_<UserId>`) for RTBF-friendly persistence; `DataVersion = 2`.
   - Load retries (4x), write retries (3x), full schema validation/reconciliation against configs, XP curve recomputation, clamped values, invalid pet/upgrade/mission IDs stripped.
   - Duplicate owned pets preserved; equipped list validated against owned copy counts and slot cap.
-  - Serialized save path with dirty-rerun loop, 120s autosave loop, `BindToClose` wait, and save blocking if initial load fails so existing cloud data is never overwritten with defaults.
+  - `UpdateAsync` envelope writes with a per-session lease, lease expiry, and `SaveVersion` checks. Concurrent cross-server sessions cannot silently overwrite each other: a conflicting session is loaded read-only with saves blocked and a warning to the player, and a stale lease holder gets its writes rejected. Legacy raw saves migrate into the envelope on first claim.
+  - Serialized same-server saves with dirty coalescing (waiting save requests do not trigger redundant duplicate writes), 120 s autosave loop, final leave save with bounded retries that releases the lease on success, and `BindToClose` waiting for all pending saves (including post-removal final saves).
   - Deep-copied snapshots sent to clients; new `RequestProgressSync` remote guarantees the client receives an initial snapshot after connecting handlers.
-  - Unpublished local place uses in-memory session storage (`memoryStore`) as a safe fallback and prints a clear notice.
+  - Unpublished local place uses in-memory session storage (`memoryStore`) with the same envelope/lease flow as a safe fallback and prints a clear notice.
   - Real UTC daily rollover via `DailyDayKey` + `EnsureDaily`, resetting `DailyProgress` (`Energy`, `Fragments`, `Secret`, `Boss`) and `ClaimedMissions` on day change.
 - **Upgrades (`UpgradeService.luau`):** All 5 config upgrades functional (Speed Surge, Rapid Dash, Sky Leap, Relic Magnet, Energy Glide); config-driven costs/caps/values; attributes applied on load and respawn; removed the old `task.wait(0.1)` respawn race by waiting for the new `Humanoid`.
 - **Pets (`PetService.luau` + `ProgressionUIController.luau`):** 14 companions across 6 rarities with in-game Relic Energy adoption (transparent odds), 3 equip slots, floating 3D follow models, multiplicative Energy bonus. Duplicate pets are separate companions: auto-equip while slots are free, equip allowed only up to owned count, per-ID equip/unequip UI with owned/equipped counts, sorted in config order.
@@ -66,9 +67,10 @@
   - Landscape viewport `750x381`: profile `250x74`, compact currencies row `496x32`, horizontal top-right nav rail `430x34`, dock slots `99/135/99/119x54` fully visible; modal fit within viewport.
   - Portrait viewport `401x778`: profile `290x82`, compact currency pills 3×`121x30` at y=136, vertical left nav rail `118x198`, dock slots `78/107/78/96x54` all within `377x70` dock; `ProgressionModal` `377x410` with mission rows fitting and no overflow.
 - **Desktop viewport `1452x850/810`:** full-size profile `290x82`, currency pills `496x36`, left rail `134x226`, dock `470x70`; modal `560x410`.
+- **DataService fallback save path:** in a local Studio server context, loaded the in-memory envelope session, called `SavePlayer` twice after changing data (both returned `true`), then stopped Play with clean `PlayerRemoving`/`BindToClose` handling and no warnings.
 
 ### Verification Limits / Follow-ups
-- **Cloud DataStore persistence** cannot be exercised in this unpublished local place (`GameId == 0`); local playtests use in-memory session storage. Publish only with explicit owner approval, then verify `GetAsync`/`SetAsync` across rejoin and server restart. The load-failure save-block path and serialized save/retry logic were code-reviewed and compile-tested only.
+- **Cloud DataStore persistence** cannot be exercised in this unpublished local place (`GameId == 0`); local playtests use the in-memory envelope/lease fallback. The local fallback save path was exercised directly in Studio (`SavePlayer` true on repeated saves, clean `PlayerRemoving`/`BindToClose` shutdown with no warnings) and the cloud `GetAsync`/`UpdateAsync` wrappers compile cleanly. Publish only with explicit owner approval, then verify `GetAsync`/`UpdateAsync` across rejoin and server restart and test active-session lease conflicts.
 - **Physical mid-air Glide flight** could not be automated in Studio command context (VirtualInputManager `SendKeyEvent` requires RobloxScript capability). The client `InputAction` (`Glide`) was verified live with `KeyboardSpace`, `GamepadA`, and `TouchGlideButton` bound to `MainHUD.AbilityDock.GlideSlot`; HUD states and server attribute unlock were verified. Perform a manual Space/Gamepad A/mobile hold-glide flight check in the next live playtest.
 - **Real UTC midnight rollover** was not waited out in real time; `EnsureDaily` and the 30s rollover loop were verified by code inspection and compile/runtime startup; a debug-session rollover check was not possible because Studio command-bar `require` creates a fresh module context outside the running server session.
 
@@ -80,4 +82,8 @@
 - Group exploration & shared Guardian encounters
 - Optional party support
 
-> Reminder: Do not push `phase3-recovery` to GitHub or publish `Place1.rbxl` to Roblox without explicit owner permission.
+## Phase 3 Handoff State
+- `phase3-recovery` is pushed to GitHub (`origin/phase3-recovery`) and a pull request into `main` is open for review; **do not merge without owner approval**.
+- `main` still points at the Phase 2 commit; no branches were deleted and no force-push was used.
+- Tracked files contain only project docs, `Place1.rbxl`, and the 27 mirrored `src/` Luau files; no credentials, secrets, temporary files, or generated build artifacts are tracked.
+- **Not published to Roblox.** Remaining live checks: published-server cloud DataStore save/load and session-lease conflict test, manual keyboard/gamepad/touch mid-air Glide, and real UTC midnight rollover.
