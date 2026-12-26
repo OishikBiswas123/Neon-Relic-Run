@@ -177,6 +177,7 @@ function PortalService.Init(remotes: Folder)
 			local base = station:FindFirstChild("Base")
 			local prompt = base and base:FindFirstChildOfClass("ProximityPrompt")
 			if prompt then
+				prompt.ActionText = "Open"
 				local targetModal = modalMap[station.Name]
 				local msg = stationMessages[station.Name]
 				prompt.Triggered:Connect(function(player)

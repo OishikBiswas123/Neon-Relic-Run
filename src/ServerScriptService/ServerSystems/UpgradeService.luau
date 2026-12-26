@@ -52,9 +52,13 @@ function UpgradeService.Init(remotes: Folder)
 
 	DataService.OnPlayerLoaded(function(player)
 		UpgradeService.ApplyToPlayer(player)
-		player.CharacterAdded:Connect(function()
-			task.wait(0.1)
+		player.CharacterAdded:Connect(function(character)
+			-- Apply attributes immediately, then re-apply once the Humanoid exists.
 			UpgradeService.ApplyToPlayer(player)
+			local hum = character:WaitForChild("Humanoid", 10)
+			if hum and hum:IsA("Humanoid") and player.Parent then
+				UpgradeService.ApplyToPlayer(player)
+			end
 		end)
 	end)
 

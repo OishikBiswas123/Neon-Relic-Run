@@ -37,6 +37,84 @@ local onDashRequested: (() -> ())? = nil
 local onOpenTab: ((string) -> ())? = nil
 local toastToken = 0
 
+local magnetSlot: Frame? = nil
+local magnetStatusLabel: TextLabel? = nil
+local magnetStroke: UIStroke? = nil
+local glideSlot: TextButton? = nil
+local glideTitleLabel: TextLabel? = nil
+local glideStatusLabel: TextLabel? = nil
+local glideStroke: UIStroke? = nil
+local glideActive = false
+local glideHoldActive = false
+local onGlideHoldChanged: ((boolean) -> ())? = nil
+local isShortViewport = false
+local sideRailRef: Frame? = nil
+local bossFrameRef: Frame? = nil
+
+local function updateAbilityHud()
+	if magnetStatusLabel then
+		local rawRadius = localPlayer:GetAttribute("MagnetRadius")
+		local radius = if typeof(rawRadius) == "number" then rawRadius else 6.2
+		magnetStatusLabel.Text = string.format("AUTO R%.1f", radius)
+		magnetStatusLabel.TextColor3 = Theme.Colors.Green
+	end
+	if magnetStroke then
+		magnetStroke.Color = Theme.Colors.Green
+		magnetStroke.Transparency = 0.2
+	end
+
+	local holdHint = "HOLD JUMP"
+	if UserInputService.PreferredInput == Enum.PreferredInput.Touch then
+		holdHint = "HOLD HERE"
+	elseif UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then
+		holdHint = "HOLD A"
+	end
+	local unlocked = localPlayer:GetAttribute("HasGlide") == true
+	if glideStatusLabel and glideTitleLabel and glideStroke and glideSlot then
+		if not unlocked then
+			glideTitleLabel.TextColor3 = Theme.Colors.MutedText
+			glideStatusLabel.Text = "LOCKED"
+			glideStatusLabel.TextColor3 = Theme.Colors.MutedText
+			glideStroke.Color = Theme.Colors.MutedText
+			glideStroke.Transparency = 0.6
+		elseif glideActive then
+			glideTitleLabel.TextColor3 = Theme.Colors.White
+			glideStatusLabel.Text = "GLIDING"
+			glideStatusLabel.TextColor3 = Theme.Colors.Cyan
+			glideStroke.Color = Theme.Colors.Cyan
+			glideStroke.Transparency = 0.05
+		else
+			glideTitleLabel.TextColor3 = Theme.Colors.White
+			glideStatusLabel.Text = holdHint
+			glideStatusLabel.TextColor3 = Theme.Colors.Green
+			glideStroke.Color = Theme.Colors.Green
+			glideStroke.Transparency = 0.2
+		end
+	end
+end
+
+function HUDController.SetGlideState(active: boolean)
+	local unlocked = localPlayer:GetAttribute("HasGlide") == true
+	local nextActive = active and unlocked
+	if nextActive == glideActive then
+		return
+	end
+	glideActive = nextActive
+	updateAbilityHud()
+end
+
+function HUDController.IsGlideHeld(): boolean
+	return glideHoldActive
+end
+
+function HUDController.BindGlideHoldCallback(cb: (boolean) -> ())
+	onGlideHoldChanged = cb
+end
+
+function HUDController.GetGlideButton(): TextButton?
+	return glideSlot
+end
+
 local function makeCorner(parent: Instance, radius: UDim)
 	local c = Instance.new("UICorner")
 	c.CornerRadius = radius
@@ -217,27 +295,8 @@ function HUDController.Init()
 	gui.Parent = playerGui
 	screenGui = gui
 
-	-- Responsive UIScale helper
-	local uiScale = Instance.new("UIScale")
-	uiScale.Parent = gui
-	local function updateScale()
-		local cam = workspace.CurrentCamera
-		if not cam then
-			return
-		end
-		local w = cam.ViewportSize.X
-		if w < 700 then
-			uiScale.Scale = 0.78
-		elseif w < 1050 then
-			uiScale.Scale = 0.9
-		else
-			uiScale.Scale = 1.0
-		end
-	end
-	updateScale()
-	if workspace.CurrentCamera then
-		workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale)
-	end
+	-- HUD uses a real responsive layout (no shrinking UIScale) so text and touch
+	-- targets stay readable on phones, tablets, and desktop.
 
 	-- === TOP-LEFT: Player Level, XP Bar & Location Pill ===
 	local profileCard = Instance.new("Frame")
@@ -362,10 +421,13 @@ function HUDController.Init()
 	currLayout.Parent = currContainer
 
 	local currencyValues: { [string]: TextLabel } = {}
+	local currencyLabels: { [string]: TextLabel } = {}
+	local currencyGems: { [string]: Frame } = {}
+	local currencyPills: { Frame } = {}
 	local currencySpecs = {
-		{ Attr = "RelicEnergy", Label = "ENERGY", Color = Theme.Colors.Cyan },
-		{ Attr = "StarTokens", Label = "STARS", Color = Theme.Colors.Gold },
-		{ Attr = "DimensionFragments", Label = "SHARDS", Color = Theme.Colors.Pink },
+		{ Attr = "RelicEnergy", Label = "ENERGY", Short = "NRG", Color = Theme.Colors.Cyan },
+		{ Attr = "StarTokens", Label = "STARS", Short = "STR", Color = Theme.Colors.Gold },
+		{ Attr = "DimensionFragments", Label = "SHARDS", Short = "SHR", Color = Theme.Colors.Pink },
 	}
 	for i, spec in ipairs(currencySpecs) do
 		local pill = Instance.new("Frame")
@@ -376,6 +438,7 @@ function HUDController.Init()
 		pill.Parent = currContainer
 		makeCorner(pill, Theme.CornerRadius.Pill)
 		makeStroke(pill, spec.Color, 1.4, 0.28)
+		table.insert(currencyPills, pill)
 
 		local gem = Instance.new("Frame")
 		gem.Size = UDim2.new(0, 12, 0, 12)
@@ -383,6 +446,7 @@ function HUDController.Init()
 		gem.Rotation = 45
 		gem.BackgroundColor3 = spec.Color
 		gem.Parent = pill
+		currencyGems[spec.Attr] = gem
 
 		local lbl = Instance.new("TextLabel")
 		lbl.Size = UDim2.new(0.55, 0, 1, 0)
@@ -394,6 +458,7 @@ function HUDController.Init()
 		lbl.TextSize = 10
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
 		lbl.Parent = pill
+		currencyLabels[spec.Attr] = lbl
 
 		local val = Instance.new("TextLabel")
 		val.Size = UDim2.new(0.4, -14, 1, 0)
@@ -432,9 +497,10 @@ function HUDController.Init()
 			locLabel.TextColor3 = Theme.Colors.Cyan
 			locDot.BackgroundColor3 = Theme.Colors.Cyan
 		end
+		updateAbilityHud()
 	end
 	refreshStats()
-	for _, attr in ipairs({ "Level", "XP", "XPToNext", "RelicEnergy", "StarTokens", "DimensionFragments", "CurrentDimension" }) do
+	for _, attr in ipairs({ "Level", "XP", "XPToNext", "RelicEnergy", "StarTokens", "DimensionFragments", "CurrentDimension", "MagnetRadius", "HasGlide" }) do
 		localPlayer:GetAttributeChangedSignal(attr):Connect(refreshStats)
 	end
 
@@ -446,10 +512,13 @@ function HUDController.Init()
 	sideRail.Position = UDim2.new(0, 20, 0.52, 0)
 	sideRail.BackgroundTransparency = 1
 	sideRail.Parent = gui
+	sideRailRef = sideRail
 
 	local sideLayout = Instance.new("UIListLayout")
 	sideLayout.Padding = UDim.new(0, 9)
 	sideLayout.Parent = sideRail
+
+	local navButtonFrames: { TextButton } = {}
 
 	local navButtons = {
 		{
@@ -509,6 +578,7 @@ function HUDController.Init()
 		stripe.BackgroundColor3 = nav.Color
 		stripe.Parent = btn
 		makeCorner(stripe, Theme.CornerRadius.Pill)
+		table.insert(navButtonFrames, btn)
 
 		btn.Activated:Connect(nav.OnClick)
 	end
@@ -619,44 +689,105 @@ function HUDController.Init()
 	end)
 
 	updateDashKeyLabel()
-	UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(updateDashKeyLabel)
+	UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(function()
+		updateDashKeyLabel()
+		updateAbilityHud()
+	end)
 
-	-- 3 Locked Future Ability Preview Slots
-	for idx, spec in ipairs({
-		{ Name = "MAGNET", Req = "LV 3" },
-		{ Name = "GLIDE", Req = "LV 5" },
-		{ Name = "WARP", Req = "LV 8" },
-	}) do
-		local slot = Instance.new("Frame")
-		slot.LayoutOrder = 2 + idx
-		slot.Size = UDim2.new(0, 72, 0, 56)
-		slot.BackgroundColor3 = Theme.Colors.Background
-		slot.BackgroundTransparency = 0.28
-		slot.Parent = dock
-		makeCorner(slot, Theme.CornerRadius.Medium)
-		makeStroke(slot, Theme.Colors.MutedText, 1, 0.72)
+	-- === REAL ABILITY SLOTS: Relic Magnet (passive radius) & Energy Glide ===
+	local mSlot = Instance.new("Frame")
+	mSlot.Name = "MagnetSlot"
+	mSlot.LayoutOrder = 3
+	mSlot.Size = UDim2.new(0, 78, 0, 56)
+	mSlot.BackgroundColor3 = Theme.Colors.Panel
+	mSlot.Parent = dock
+	makeCorner(mSlot, Theme.CornerRadius.Medium)
+	magnetStroke = makeStroke(mSlot, Theme.Colors.Green, 1.4, 0.2)
+	magnetSlot = mSlot
 
-		local t1 = Instance.new("TextLabel")
-		t1.Size = UDim2.new(1, 0, 0, 18)
-		t1.Position = UDim2.new(0, 0, 0, 10)
-		t1.BackgroundTransparency = 1
-		t1.Font = Theme.Fonts.Heading
-		t1.Text = spec.Name
-		t1.TextColor3 = Theme.Colors.MutedText
-		t1.TextSize = 10
-		t1.Parent = slot
+	local mTitle = Instance.new("TextLabel")
+	mTitle.Size = UDim2.new(1, -4, 0, 18)
+	mTitle.Position = UDim2.new(0, 2, 0, 8)
+	mTitle.BackgroundTransparency = 1
+	mTitle.Font = Theme.Fonts.Heading
+	mTitle.Text = "MAGNET"
+	mTitle.TextColor3 = Theme.Colors.White
+	mTitle.TextSize = 10
+	mTitle.Parent = mSlot
 
-		local t2 = Instance.new("TextLabel")
-		t2.Size = UDim2.new(1, 0, 0, 14)
-		t2.Position = UDim2.new(0, 0, 0, 30)
-		t2.BackgroundTransparency = 1
-		t2.Font = Theme.Fonts.Mono
-		t2.Text = spec.Req
-		t2.TextColor3 = Theme.Colors.MutedText
-		t2.TextTransparency = 0.35
-		t2.TextSize = 9
-		t2.Parent = slot
+	local mStatus = Instance.new("TextLabel")
+	mStatus.Size = UDim2.new(1, -4, 0, 18)
+	mStatus.Position = UDim2.new(0, 2, 0, 29)
+	mStatus.BackgroundTransparency = 1
+	mStatus.Font = Theme.Fonts.Mono
+	mStatus.Text = "AUTO R6.2"
+	mStatus.TextColor3 = Theme.Colors.Green
+	mStatus.TextSize = 8
+	mStatus.TextScaled = true
+	mStatus.Parent = mSlot
+	magnetStatusLabel = mStatus
+
+	local gSlot = Instance.new("TextButton")
+	gSlot.Name = "GlideSlot"
+	gSlot.LayoutOrder = 4
+	gSlot.Size = UDim2.new(0, 88, 0, 56)
+	gSlot.BackgroundColor3 = Theme.Colors.Panel
+	gSlot.AutoButtonColor = false
+	gSlot.Text = ""
+	gSlot.Parent = dock
+	makeCorner(gSlot, Theme.CornerRadius.Medium)
+	glideStroke = makeStroke(gSlot, Theme.Colors.MutedText, 1.4, 0.6)
+	glideSlot = gSlot
+
+	local gTitle = Instance.new("TextLabel")
+	gTitle.Size = UDim2.new(1, -4, 0, 18)
+	gTitle.Position = UDim2.new(0, 2, 0, 8)
+	gTitle.BackgroundTransparency = 1
+	gTitle.Font = Theme.Fonts.Heading
+	gTitle.Text = "GLIDE"
+	gTitle.TextColor3 = Theme.Colors.MutedText
+	gTitle.TextSize = 10
+	gTitle.Parent = gSlot
+	glideTitleLabel = gTitle
+
+	local gStatus = Instance.new("TextLabel")
+	gStatus.Size = UDim2.new(1, -6, 0, 18)
+	gStatus.Position = UDim2.new(0, 3, 0, 29)
+	gStatus.BackgroundTransparency = 1
+	gStatus.Font = Theme.Fonts.Mono
+	gStatus.Text = "LOCKED"
+	gStatus.TextColor3 = Theme.Colors.MutedText
+	gStatus.TextSize = 8
+	gStatus.TextScaled = true
+	gStatus.Parent = gSlot
+	glideStatusLabel = gStatus
+
+	local function setGlideHold(held: boolean)
+		if glideHoldActive == held then
+			return
+		end
+		glideHoldActive = held
+		if onGlideHoldChanged then
+			onGlideHoldChanged(held)
+		end
 	end
+
+	gSlot.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			setGlideHold(true)
+		end
+	end)
+	gSlot.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			setGlideHold(false)
+		end
+	end)
+	gSlot.MouseLeave:Connect(function()
+		if not UserInputService.TouchEnabled then
+			setGlideHold(false)
+		end
+	end)
+	updateAbilityHud()
 
 	-- === TOAST NOTIFICATION BANNER ===
 	local toast = Instance.new("Frame")
@@ -841,6 +972,170 @@ function HUDController.Init()
 	bGrad.Color = ColorSequence.new(Theme.Colors.Coral, Theme.Colors.Pink)
 	bGrad.Parent = bFill
 	bossHPFill = bFill
+
+	-- === RESPONSIVE LAYOUT (no shrinking UIScale; real reflow for phones/tablets/desktop) ===
+	local function applyResponsiveLayout()
+		local cam = workspace.CurrentCamera
+		local vp = if cam then cam.ViewportSize else Vector2.new(1280, 720)
+		local w = math.max(240, vp.X)
+		local h = math.max(240, vp.Y)
+		local compact = w < 1040
+		local short = h < 520
+		local margin = if compact then 12 else 18
+
+		local profileW = math.min(290, w - margin * 2)
+		local profileH = if short then 74 else 82
+		if short and w >= 560 then
+			profileW = math.min(250, w - margin * 2)
+		end
+		profileCard.Size = UDim2.fromOffset(profileW, profileH)
+		profileCard.Position = UDim2.new(0, margin, 0, if short then 10 else 14)
+
+		locPill.Size = UDim2.fromOffset(profileW, if short then 24 else 28)
+		locPill.Position = UDim2.new(0, margin, 0, profileCard.Position.Y.Offset + profileH + 6)
+
+		local stackBottom = locPill.Position.Y.Offset + locPill.Size.Y.Offset
+
+		if compact or short then
+			local currW = math.min(w - margin * 2, 496)
+			currContainer.AnchorPoint = Vector2.new(0, 0)
+			currContainer.Position = UDim2.new(0, margin, 0, stackBottom + 6)
+			currContainer.Size = UDim2.fromOffset(currW, 32)
+			currLayout.Padding = UDim.new(0, 6)
+			local pillW = math.floor((currW - 12) / 3)
+			local mini = pillW < 125
+			for _, pill in ipairs(currencyPills) do
+				pill.Size = UDim2.fromOffset(pillW, 30)
+			end
+			for _, spec in ipairs(currencySpecs) do
+				local lbl = currencyLabels[spec.Attr]
+				local val = currencyValues[spec.Attr]
+				local gem = currencyGems[spec.Attr]
+				if lbl and val and gem then
+					if mini then
+						gem.Size = UDim2.fromOffset(9, 9)
+						gem.Position = UDim2.new(0, 8, 0.5, -5)
+						lbl.Text = spec.Short
+						lbl.TextSize = 8
+						lbl.Position = UDim2.new(0, 22, 0, 0)
+						lbl.Size = UDim2.new(0.34, 0, 1, 0)
+						val.Position = UDim2.new(0.36, 4, 0, 0)
+						val.Size = UDim2.new(0.64, -10, 1, 0)
+						val.TextSize = if pillW < 100 then 12 else 13
+					else
+						gem.Size = UDim2.fromOffset(11, 11)
+						gem.Position = UDim2.new(0, 11, 0.5, -5)
+						lbl.Text = spec.Label
+						lbl.TextSize = 10
+						lbl.Position = UDim2.new(0, 25, 0, 0)
+						lbl.Size = UDim2.new(0.42, 0, 1, 0)
+						val.Position = UDim2.new(0.44, 2, 0, 0)
+						val.Size = UDim2.new(0.56, -12, 1, 0)
+						val.TextSize = 14
+					end
+				end
+			end
+		else
+			currContainer.AnchorPoint = Vector2.new(1, 0)
+			currContainer.Position = UDim2.new(1, -210, 0, 14)
+			currContainer.Size = UDim2.fromOffset(496, 36)
+			currLayout.Padding = UDim.new(0, 8)
+			for _, pill in ipairs(currencyPills) do
+				pill.Size = UDim2.fromOffset(156, 34)
+			end
+			for _, spec in ipairs(currencySpecs) do
+				local lbl = currencyLabels[spec.Attr]
+				local val = currencyValues[spec.Attr]
+				local gem = currencyGems[spec.Attr]
+				if lbl and val and gem then
+					gem.Size = UDim2.fromOffset(12, 12)
+					gem.Position = UDim2.new(0, 13, 0.5, -6)
+					lbl.Text = spec.Label
+					lbl.TextSize = 10
+					lbl.Position = UDim2.new(0, 32, 0, 0)
+					lbl.Size = UDim2.new(0.55, 0, 1, 0)
+					val.Position = UDim2.new(0.6, 0, 0, 0)
+					val.Size = UDim2.new(0.4, -14, 1, 0)
+					val.TextSize = 15
+				end
+			end
+		end
+
+		-- Navigation rail: horizontal top-right on short landscape, vertical left otherwise.
+		if short and w >= 560 then
+			local navW = math.clamp(w - profileW - margin * 3, 210, 430)
+			sideRail.AnchorPoint = Vector2.new(1, 0)
+			sideRail.Position = UDim2.new(1, -margin, 0, 10)
+			sideRail.Size = UDim2.fromOffset(navW, 34)
+			sideLayout.FillDirection = Enum.FillDirection.Horizontal
+			sideLayout.Padding = UDim.new(0, 5)
+			sideLayout.HorizontalAlignment = Enum.HorizontalAlignment.Right
+			for _, btn in ipairs(navButtonFrames) do
+				btn.Size = UDim2.new(0.2, -4, 1, 0)
+				btn.TextSize = 10
+				btn.TextScaled = true
+			end
+		else
+			local railW = if compact then 118 else 134
+			local btnH = if compact then 34 else 38
+			local gap = if compact then 7 else 9
+			sideRail.AnchorPoint = Vector2.new(0, 0.5)
+			sideRail.Position = UDim2.new(0, margin, if short then 0.58 else 0.54, 0)
+			sideRail.Size = UDim2.fromOffset(railW, 5 * btnH + 4 * gap)
+			sideLayout.FillDirection = Enum.FillDirection.Vertical
+			sideLayout.Padding = UDim.new(0, gap)
+			sideLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
+			for _, btn in ipairs(navButtonFrames) do
+				btn.Size = UDim2.new(1, 0, 0, btnH)
+				btn.TextSize = 12
+				btn.TextScaled = true
+			end
+		end
+
+		-- Ability dock: scale slot widths down on phones so all controls fit.
+		local dockW = math.min(470, w - margin * 2)
+		dock.Size = UDim2.fromOffset(dockW, 70)
+		dock.Position = UDim2.new(0.5, 0, 1, -(if short then 8 else 14))
+		if compact then
+			dockLayout.Padding = UDim.new(0, 6)
+			local inner = dockW - 18
+			local wDj = math.floor(inner * 0.22)
+			local wDash = math.floor(inner * 0.30)
+			local wMag = math.floor(inner * 0.22)
+			local wGlide = inner - wDj - wDash - wMag
+			djSlot.Size = UDim2.fromOffset(wDj, 54)
+			dashBtn.Size = UDim2.fromOffset(wDash, 54)
+			mSlot.Size = UDim2.fromOffset(wMag, 54)
+			gSlot.Size = UDim2.fromOffset(wGlide, 54)
+		else
+			dockLayout.Padding = UDim.new(0, 10)
+			djSlot.Size = UDim2.fromOffset(86, 56)
+			dashBtn.Size = UDim2.fromOffset(108, 56)
+			mSlot.Size = UDim2.fromOffset(78, 56)
+			gSlot.Size = UDim2.fromOffset(88, 56)
+		end
+
+		-- Other overlays fit within small viewports too.
+		toast.Size = UDim2.fromOffset(math.min(420, w - margin * 2), 46)
+		bf.Size = UDim2.fromOffset(math.min(440, w - margin * 2), 62)
+		modal.Size = UDim2.fromOffset(math.min(440, w - margin * 2), math.min(310, h - 110))
+		transitionTitle.TextSize = if compact then 24 else 34
+		transitionSub.TextSize = if compact then 13 else 15
+	end
+
+	local function bindViewport(cam: Camera)
+		cam:GetPropertyChangedSignal("ViewportSize"):Connect(applyResponsiveLayout)
+		applyResponsiveLayout()
+	end
+	if workspace.CurrentCamera then
+		bindViewport(workspace.CurrentCamera)
+	end
+	workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+		if workspace.CurrentCamera then
+			bindViewport(workspace.CurrentCamera)
+		end
+	end)
+	applyResponsiveLayout()
 end
 
 return HUDController
