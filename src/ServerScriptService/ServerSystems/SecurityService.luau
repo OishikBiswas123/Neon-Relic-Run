@@ -1,4 +1,4 @@
-﻿--!strict
+--!strict
 -- SecurityService.luau
 -- Server-authoritative rate limiting, proximity checks, and validation helpers.
 
@@ -49,4 +49,3 @@ function SecurityService.IsNearPosition(player: Player, targetPos: Vector3, maxD
 end
 
 return SecurityService
-

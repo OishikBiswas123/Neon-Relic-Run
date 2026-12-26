@@ -1,4 +1,4 @@
-﻿--!strict
+--!strict
 -- ObstacleService.luau
 -- Reusable server-driven obstacle behaviors (DisappearingTile, MovingPlatform, RotatingBeam).
 
@@ -116,4 +116,3 @@ function ObstacleService.Init()
 end
 
 return ObstacleService
-

@@ -1,4 +1,4 @@
-﻿--!strict
+--!strict
 -- GuardianService.luau
 -- Fair, telegraphed boss encounter for THE CRYSTAL SENTINEL (Crystal Kingdom).
 -- Players dodge Shockwave Rings & Shard Rain, then activate glowing Resonance Crystals
@@ -12,6 +12,7 @@ local Workspace = game:GetService("Workspace")
 
 local CheckpointService = require(script.Parent.CheckpointService)
 local CurrencyService = require(script.Parent.CurrencyService)
+local DataService = require(script.Parent.DataService)
 local PlayerService = require(script.Parent.PlayerService)
 
 local GuardianService = {}
@@ -50,6 +51,12 @@ function GuardianService.Init(remotes: Folder)
 	local engagedUsers: { [number]: boolean } = {}
 	local rewardedUsers: { [number]: boolean } = {}
 	local invulnUntil: { [number]: number } = {}
+
+	Players.PlayerRemoving:Connect(function(player)
+		engagedUsers[player.UserId] = nil
+		rewardedUsers[player.UserId] = nil
+		invulnUntil[player.UserId] = nil
+	end)
 
 	local function setVictoryPortalOpen(open: boolean)
 		if not victoryPortal then
@@ -248,28 +255,36 @@ function GuardianService.Init(remotes: Folder)
 					TweenService:Create(d, TweenInfo.new(0.8), { Transparency = 1 }):Play()
 				end
 			end
+			local function grantVictory(player: Player)
+				if rewardedUsers[player.UserId] then
+					return
+				end
+				rewardedUsers[player.UserId] = true
+				local d = DataService.Get(player)
+				if d then
+					DataService.EnsureDaily(player)
+					d.CompletedCrystalKingdom = true
+					d.UnlockedLavaAbyss = true
+					d.TotalDefeats += 1
+					d.DailyProgress.Boss += 1
+				end
+				player:SetAttribute("CompletedCrystalKingdom", true)
+				player:SetAttribute("UnlockedLavaAbyss", true)
+				CurrencyService.AddCurrency(player, "RelicEnergy", 250)
+				CurrencyService.AddCurrency(player, "StarTokens", 25)
+				CurrencyService.AddCurrency(player, "DimensionFragments", 5)
+				CurrencyService.AddXP(player, 180)
+				notifyRemote:FireClient(player, "VICTORY! The Crystal Sentinel is defeated! +250 Energy, +25 Stars, +5 Shards! Lava Abyss unlocked!", "success")
+			end
 			for _, p in ipairs(getPlayersInArena()) do
 				if not rewardedUsers[p.UserId] then
-					rewardedUsers[p.UserId] = true
-					p:SetAttribute("CompletedCrystalKingdom", true)
-					p:SetAttribute("UnlockedLavaAbyss", true)
-					CurrencyService.AddCurrency(p, "RelicEnergy", 250)
-					CurrencyService.AddCurrency(p, "StarTokens", 25)
-					CurrencyService.AddCurrency(p, "DimensionFragments", 5)
-					CurrencyService.AddXP(p, 180)
-					notifyRemote:FireClient(p, "VICTORY! The Crystal Sentinel is defeated! +250 Energy, +25 Stars, +5 Shards! Lava Abyss unlocked!", "success")
+					grantVictory(p)
 				else
 					notifyRemote:FireClient(p, "The Crystal Sentinel shattered! Step through the Victory Portal behind the arena.", "success")
 				end
 			end
-			if attacker and not rewardedUsers[attacker.UserId] then
-				rewardedUsers[attacker.UserId] = true
-				attacker:SetAttribute("CompletedCrystalKingdom", true)
-				attacker:SetAttribute("UnlockedLavaAbyss", true)
-				CurrencyService.AddCurrency(attacker, "RelicEnergy", 250)
-				CurrencyService.AddCurrency(attacker, "StarTokens", 25)
-				CurrencyService.AddCurrency(attacker, "DimensionFragments", 5)
-				CurrencyService.AddXP(attacker, 180)
+			if attacker then
+				grantVictory(attacker)
 			end
 			broadcastBossState(false)
 
@@ -378,4 +393,3 @@ function GuardianService.Init(remotes: Folder)
 end
 
 return GuardianService
-

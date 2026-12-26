@@ -12,8 +12,10 @@ ReplicatedStorage
 ├── Configurations          # Static data modules (single source of truth)
 │   ├── ThemeConfig         # Neon Futuristic UI & lighting palette
 │   ├── DimensionsConfig    # 6 dimensions, unlock requirements, portal placement, colors
-│   └── GameConfig          # Movement, ability curves, currencies, rarities
-├── Modules                 # Reusable gameplay modules (shared by server & client)
+│   ├── GameConfig          # Movement, ability curves, currencies, rarities
+│   ├── PetsConfig          # 14 companions, rarities, adoption cost, 3 equip slots
+│   ├── UpgradesConfig      # 5 ability upgrades, costs, per-level values
+│   └── MissionsConfig      # Daily mission tracks/goals + permanent achievements
 ├── Remotes                 # Created/validated by server bootstrap on startup
 └── Assets                  # Prefabs, VFX templates, pet/crystal models (Phase 2+)
 
@@ -21,24 +23,28 @@ ServerScriptService
 ├── Bootstrap               # Single entry point that initializes services in dependency order
 └── ServerSystems
     ├── SecurityService     # Rate limiting, sanity checks, server-authoritative validation
-    ├── DataService         # DataStoreService (UserId-keyed), retries, session locking (Phase 3)
-    ├── PlayerService       # Player loading, spawn/respawn, checkpoint & void safety
-    ├── CurrencyService     # Relic Energy, Dimension Fragments, Star Tokens (Phase 3)
-    ├── PortalService       # Server-validated dimension portal entry & return
-    ├── AbilityService      # Server validation/cooldown tracking for Dash & future abilities
-    ├── PetService          # Pet inventory, equip slots, following rigs (Phase 3)
-    ├── MissionService      # Daily/weekly missions & achievements (Phase 3)
-    ├── GuardianService     # Boss encounters & attack patterns (Phase 2)
-    └── MonetizationService # Configurable GamePasses / DevProducts (Phase 6, disabled by default)
+    ├── DataService         # UserId-keyed DataStore persistence: UpdateAsync envelopes, session leases/version checks, retries, validation, coalesced saves, autosave, UTC daily reset, memory fallback
+    ├── PlayerService       # Player loading, spawn/respawn, attribute seeding, checkpoint & void safety
+    ├── CurrencyService     # Relic Energy, Star Tokens, Dimension Fragments, XP/Level-Up, daily progress tracking
+    ├── PortalService       # Server-validated dimension portal entry/return + "Open" station prompts
+    ├── AbilityService      # Server validation/cooldown tracking for Dash
+    ├── UpgradeService      # Server-authoritative ability upgrade purchases & attribute application
+    ├── PetService          # Adoption, inventory, duplicate-aware equip slots, following 3D models
+    ├── MissionService      # UTC daily missions, claims, 30s rollover loop, achievements
+    ├── CheckpointService   # Checkpoint saving & respawn positions
+    ├── ObstacleService     # Disappearing tiles, moving platforms, rotating beams
+    ├── CollectibleService  # Per-player collectibles, anti-duplicate claiming, daily progress increments
+    └── GuardianService     # Boss encounters, telegraphed attacks, once-per-session victory rewards
 
 StarterPlayer
 └── StarterPlayerScripts
-    ├── ClientBootstrap     # Single client entry point
+    ├── ClientBootstrap     # Single client entry point; connects remotes & requests initial snapshot
     └── ClientControllers
-        ├── MovementController  # Double jump, dash, slide, air control, mobile support
-        ├── HUDController       # Binds MainHUD to server state & ability cooldowns
-        ├── PortalController    # Client-side portal VFX, labels, transition fade
-        └── AudioController     # Dimension music & SFX (built on Audio API after Studio check)
+        ├── MovementController        # Double jump, dash, cross-platform Energy Glide, VFX
+        ├── HUDController             # Responsive MainHUD, ability slots, cooldowns, toasts, transitions
+        ├── ProgressionUIController   # Upgrades / Pets / Missions / Collection / Worlds modal UI
+        ├── WorldVFXController        # Hub Relic Core & portal VFX
+        └── CollectibleVFXController  # Per-player collectible hiding & pickup VFX
 
 StarterGui
 └── MainHUD                 # Responsive Neon Futuristic HUD (mobile, tablet, desktop)
@@ -63,7 +69,7 @@ Workspace
 
 1. **Single Source of Truth**: Colors, ability stats, unlock thresholds, and dimension metadata live exclusively in `ReplicatedStorage/Configurations`.
 2. **Server Authority**: Clients request actions (e.g., `RequestDash`, `RequestPortalEnter`). Server validates cooldowns, unlock state, distance from portal, and rate limits. Clients never award currency, XP, pets, or unlocks.
-3. **Mobile-First Controls**: Every ability button in `MainHUD` works on touchscreens, tablets, and desktops (keyboard + on-screen button). UI adapts using `PreferredInput` / `UIScale` / relative `Scale` sizing.
+3. **Mobile-First Controls**: Every ability button in `MainHUD` works on touchscreens, tablets, and desktops (keyboard + on-screen button / cross-platform Input Action System). UI uses responsive reflow with relative Scale/Offset sizing instead of global `UIScale` shrinking, so phone landscape, phone portrait, tablet, and desktop remain readable and tappable.
 4. **Reusable World Architecture**: Phase 2 builds **Crystal Kingdom** completely first as the vertical slice. Dimensions 2–6 reuse the same checkpoint, collectible, obstacle, portal, and guardian framework with unique geometry, lighting, audio, and hazards.
 5. **No Unverified Assets**: Procedural geometry, Neon materials, beams, highlights, and particles are used for Phase 1 so there are zero broken/unverified asset IDs. Forge 3D/GUI assets can be generated & published via Roblox personal connections once approved.
 6. **Zero Pay-to-Win**: Monetization stays strictly cosmetic/convenience and disabled behind configuration flags until explicit testing.
@@ -90,4 +96,5 @@ Workspace
   - Per-player rate limit (`SecurityService`)
   - Proximity to interactive objects (portals, stations)
   - Unlock eligibility from server-owned player state
-- DataStore keys (Phase 3) will use `UserId`-based keys for automated RTBF compliance, retry with exponential backoff, and session-consistency guards.
+- DataStore keys use `NRR_Player_<UserId>` for automated RTBF compliance. Each record is stored in an `NRR_Envelope_v1` wrapper with a per-session lease and save version; writes use `UpdateAsync` and are rejected if the lease owner/version no longer matches, preventing cross-server concurrent sessions from overwriting newer progress. The wrapper also provides retry loops, value validation/reconciliation against `ReplicatedStorage.Configurations`, serialized/coalesced same-server saves, load-failure save blocking, autosave, bounded final-save retries, and `BindToClose` waiting for pending saves. Legacy raw saves are migrated on first claim. Unpublished local Studio places use an explicit in-memory fallback because cloud DataStores require a published place.
+- Clients only receive deep-copied progression snapshots; all currency, XP, upgrades, pet adoption/equip, missions, and boss rewards are server-authoritative and synchronized after mutation.

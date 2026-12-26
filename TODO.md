@@ -16,12 +16,19 @@
 - [x] End-to-end live Playtest verification (zero errors)
 - [x] Saved to `Place1.rbxl` & pushed to GitHub
 
-## Phase 3: Progression & Core Systems (Next)
-- [ ] `DataService` with `UserId`-keyed `DataStoreService`, retries, validation, autosave
-- [ ] Functional **Upgrade Station** (Double Jump, Dash, Magnetic Collection, Energy Boost, Glide, Time Distortion)
-- [ ] **Pet & Companion** system (unique models, follow behavior, rarity index, equip slots)
-- [ ] **Daily/Weekly Missions** & achievements
-- [ ] **Relic Collection Museum** display in Hub
+## Phase 3: Progression & Core Systems (COMPLETE — HARDENED & PUSHED ON `phase3-recovery`)
+- [x] `DataService` with `UserId`-keyed `DataStoreService`, `UpdateAsync` envelope writes with per-session leases and save-version checks, retries, deep validation/reconciliation, serialized/coalesced saves, autosave, `BindToClose` pending-save waiting, final leave retries, load-failure save blocking, and local in-memory fallback for unpublished Studio places
+- [x] Functional **Upgrade Station** (Speed Surge, Rapid Dash, Sky Leap, Relic Magnet, Energy Glide — config-driven costs/levels, respawn-safe application)
+- [x] **Pet & Companion** system (14 unique models, follow behavior, rarity odds, 3 equip slots, duplicate copies as separate companions with owned/equipped counts)
+- [x] **Daily Missions** with real UTC-day reset (`DailyProgress` + `DailyDayKey`), once-per-day claims, 30s rollover refresh, plus 6 permanent achievements
+- [x] **Relic Collection Museum** panel (lifetime stats, achievements, worlds overview) + live HUD ability slots (Magnet & Glide) and responsive phone/desktop reflow
+- [x] Guardian hardening: victory rewards once per player per session, `DailyProgress.Boss`, cleanup on `PlayerRemoving`
+- [x] Cross-platform **Energy Glide** action (`KeyboardSpace`, `GamepadA`, HUD `GlideSlot` touch hold) + station prompts set to `"Open"`
+- [ ] Published-server DataStore verification (must be done after explicit publish approval; local playtests use memory fallback)
+- [ ] Manual mid-air Glide flight check on keyboard/gamepad/touch (InputAction & bindings verified live; physical input path pending manual check)
+- [ ] Real-time UTC midnight rollover observation (logic + periodic loop implemented; not waited out in live test)
+
+> `phase3-recovery` is pushed to `origin/phase3-recovery` with Stage 1, Stage 2, Stage 4, and handoff hardening commits. A pull request into `main` is open for review (not merged); `main` remains on Phase 2. No Roblox publish has been performed.
 
 ## Phase 4: Multiplayer & Social
 - [ ] Server & global `OrderedDataStore` leaderboards

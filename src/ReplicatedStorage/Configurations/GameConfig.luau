@@ -1,4 +1,4 @@
-﻿--!strict
+--!strict
 -- GameConfig.luau
 -- Core gameplay tuning constants for NEON RELIC RUN: THE LOST DIMENSIONS.
 
@@ -53,4 +53,3 @@ local GameConfig = {
 }
 
 return table.freeze(GameConfig)
-

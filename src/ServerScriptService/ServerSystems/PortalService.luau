@@ -1,4 +1,4 @@
-﻿--!strict
+--!strict
 -- PortalService.luau
 -- Server-authoritative dimension portal entry, return portal, and Hub station previews.
 
@@ -158,25 +158,35 @@ function PortalService.Init(remotes: Folder)
 		end
 	end
 
-	-- Connect Hub Station Preview Prompts
+	-- Connect Hub Station Prompts -> open real Phase 3 live modals!
+	local openModalRemote = remotes:WaitForChild("OpenStationModal") :: RemoteEvent
 	local hub = Workspace:FindFirstChild("Hub")
 	local stationsFolder = hub and hub:FindFirstChild("Stations")
 	if stationsFolder then
+		local modalMap = {
+			Upgrades = "UPGRADES",
+			Pets = "PETS",
+			Museum = "COLLECTION",
+			Quests = "MISSIONS",
+		}
 		local stationMessages = {
-			Upgrades = "Upgrade Station unlocks in Phase 3 (Ability levels & boosts).",
-			Pets = "Pet Sanctuary unlocks in Phase 3 (Companions & collection index).",
-			Museum = "Relic Museum unlocks in Phase 3 (Collected relics & achievements).",
-			Quests = "Daily Quests board unlocks in Phase 3 (Missions & Star Tokens).",
-			Leaderboard = "Hall of Records unlocks in Phase 4 (Global & server leaderboards).",
-			Shop = "Cosmetic Shop unlocks in Phase 6 (Optional trails, auras & outfits).",
+			Leaderboard = "Hall of Records arrives in Phase 4 (Global & server leaderboards).",
+			Shop = "Cosmetic Shop arrives in Phase 6 (Optional trails, auras & outfits).",
 		}
 		for _, station in ipairs(stationsFolder:GetChildren()) do
 			local base = station:FindFirstChild("Base")
 			local prompt = base and base:FindFirstChildOfClass("ProximityPrompt")
 			if prompt then
-				local msg = stationMessages[station.Name] or (station.Name .. " coming soon!")
+				prompt.ActionText = "Open"
+				local targetModal = modalMap[station.Name]
+				local msg = stationMessages[station.Name]
 				prompt.Triggered:Connect(function(player)
-					if SecurityService.Allow(player, "Station", 4) then
+					if not SecurityService.Allow(player, "Station", 4) then
+						return
+					end
+					if targetModal then
+						openModalRemote:FireClient(player, targetModal)
+					elseif msg then
 						notify:FireClient(player, msg, "info")
 					end
 				end)
@@ -186,4 +196,3 @@ function PortalService.Init(remotes: Folder)
 end
 
 return PortalService
-

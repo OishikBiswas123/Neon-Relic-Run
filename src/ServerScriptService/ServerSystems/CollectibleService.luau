@@ -1,4 +1,4 @@
-﻿--!strict
+--!strict
 -- CollectibleService.luau
 -- Server-authoritative per-player collectibles with anti-duplicate protection.
 
@@ -7,6 +7,7 @@ local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local CurrencyService = require(script.Parent.CurrencyService)
+local DataService = require(script.Parent.DataService)
 
 local CollectibleService = {}
 
@@ -66,7 +67,8 @@ function CollectibleService.Init(remotes: Folder)
 				local pPos = hrp.Position
 				for _, item in ipairs(pickups) do
 					if not seen[item.id] then
-						local radius = (item.kind == "SecretChest") and 8.5 or 6.2
+						local magRadius = (player:GetAttribute("MagnetRadius") or 6.2) :: number
+						local radius = (item.kind == "SecretChest") and math.max(8.5, magRadius * 0.75) or magRadius
 						if (pPos - item.part.Position).Magnitude <= radius then
 							seen[item.id] = true
 							claimedRemote:FireClient(player, item.id, item.part.Position, item.kind)
@@ -80,6 +82,12 @@ function CollectibleService.Init(remotes: Folder)
 								CurrencyService.AddXP(player, 24)
 								notifyRemote:FireClient(player, "Crystal Fragment collected! (+1 Shard, +25 Energy)", "success")
 							elseif item.kind == "SecretChest" then
+								local d = DataService.Get(player)
+								if d then
+									DataService.EnsureDaily(player)
+									d.FoundSecret = math.max(d.FoundSecret, 1)
+									d.DailyProgress.Secret += 1
+								end
 								CurrencyService.AddCurrency(player, "DimensionFragments", 3)
 								CurrencyService.AddCurrency(player, "RelicEnergy", 100)
 								CurrencyService.AddCurrency(player, "StarTokens", 15)
@@ -95,4 +103,3 @@ function CollectibleService.Init(remotes: Folder)
 end
 
 return CollectibleService
-

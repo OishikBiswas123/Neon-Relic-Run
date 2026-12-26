@@ -1,4 +1,4 @@
-﻿--!strict
+--!strict
 -- MovementController.luau
 -- Responsive Double Jump + Neon Dash with VFX, cross-platform InputActionSystem,
 -- and multiplayer VFX playback.
@@ -27,6 +27,40 @@ local hasDoubleJump = true
 local lastGroundedTime = 0
 local lastDashTime = -999
 local isDashing = false
+local glideActionHeld = false
+local glideReported = false
+local glideFx: { Instance } = {}
+
+local function setGlideFx(active: boolean)
+	if active and #glideFx == 0 and hrp then
+		local a0 = Instance.new("Attachment")
+		a0.Name = "GlideTrailA0"
+		a0.Position = Vector3.new(0.9, 0.8, 0)
+		a0.Parent = hrp
+		local a1 = Instance.new("Attachment")
+		a1.Name = "GlideTrailA1"
+		a1.Position = Vector3.new(-0.9, -0.8, 0)
+		a1.Parent = hrp
+		local trail = Instance.new("Trail")
+		trail.Name = "GlideTrail"
+		trail.Attachment0 = a0
+		trail.Attachment1 = a1
+		trail.Lifetime = 0.28
+		trail.LightEmission = 0.85
+		trail.Color = ColorSequence.new(Theme.Colors.Cyan, Theme.Colors.Blue)
+		trail.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.25),
+			NumberSequenceKeypoint.new(1, 1),
+		})
+		trail.Parent = hrp
+		glideFx = { trail, a0, a1 }
+	elseif not active and #glideFx > 0 then
+		for _, obj in ipairs(glideFx) do
+			obj:Destroy()
+		end
+		table.clear(glideFx)
+	end
+end
 
 local function spawnJumpRing(position: Vector3, color: Color3)
 	local ring = Instance.new("Part")
@@ -108,7 +142,8 @@ function MovementController.TriggerDash()
 		return
 	end
 	local now = os.clock()
-	if now - lastDashTime < GameConfig.Movement.DashCooldown then
+	local cd = (localPlayer:GetAttribute("DashCooldown") or GameConfig.Movement.DashCooldown) :: number
+	if now - lastDashTime < cd then
 		return
 	end
 	lastDashTime = now
@@ -127,7 +162,7 @@ function MovementController.TriggerDash()
 	dir = dir.Unit
 
 	if hudRef then
-		hudRef.TriggerDashCooldown(GameConfig.Movement.DashCooldown)
+		hudRef.TriggerDashCooldown(cd)
 	end
 	if requestDashRemote then
 		requestDashRemote:FireServer(dir)
@@ -179,11 +214,17 @@ local function onJumpRequest()
 	end
 
 	local vel = hrp.AssemblyLinearVelocity
-	hrp.AssemblyLinearVelocity = Vector3.new(vel.X, GameConfig.Movement.DoubleJumpVelocity, vel.Z)
+	local djVel = (localPlayer:GetAttribute("DoubleJumpVelocity") or GameConfig.Movement.DoubleJumpVelocity) :: number
+	hrp.AssemblyLinearVelocity = Vector3.new(vel.X, djVel, vel.Z)
 	spawnJumpRing(hrp.Position - Vector3.new(0, 2.5, 0), Theme.Colors.Cyan)
 end
 
 local function bindCharacter(character: Model)
+	setGlideFx(false)
+	glideReported = false
+	if hudRef then
+		hudRef.SetGlideState(false)
+	end
 	humanoid = character:WaitForChild("Humanoid", 10) :: Humanoid?
 	hrp = character:WaitForChild("HumanoidRootPart", 10) :: BasePart?
 	hasDoubleJump = true
@@ -225,11 +266,73 @@ function MovementController.Init(remotes: Folder, hudController: any)
 		end)
 	end
 
+	-- Cross-platform Energy Glide action (Keyboard Space, Gamepad A, HUD Glide touch button).
+	local glideAction: InputAction? = nil
+	if ctx then
+		local existing = ctx:FindFirstChild("Glide")
+		if existing and existing:IsA("InputAction") then
+			glideAction = existing
+		else
+			local okCreate, created = pcall(function()
+				local action = Instance.new("InputAction")
+				action.Name = "Glide"
+				action.Type = Enum.InputActionType.Bool
+				action.Enabled = true
+				action.Parent = ctx
+
+				local kb = Instance.new("InputBinding")
+				kb.Name = "KeyboardSpace"
+				kb.KeyCode = Enum.KeyCode.Space
+				kb.Parent = action
+
+				local gamepad = Instance.new("InputBinding")
+				gamepad.Name = "GamepadA"
+				gamepad.KeyCode = Enum.KeyCode.ButtonA
+				gamepad.Parent = action
+
+				local glideButton = hudController.GetGlideButton and hudController.GetGlideButton()
+				if glideButton then
+					local touch = Instance.new("InputBinding")
+					touch.Name = "TouchGlideButton"
+					touch.UIButton = glideButton
+					touch.Parent = action
+				end
+				return action
+			end)
+			if okCreate and created then
+				glideAction = created :: InputAction
+			end
+		end
+	end
+	if glideAction then
+		glideAction.StateChanged:Connect(function(state)
+			glideActionHeld = state == true
+		end)
+		local okState, state = pcall(function()
+			return glideAction:GetState()
+		end)
+		if okState then
+			glideActionHeld = state == true
+		end
+	end
+
+	local function isGlideInputHeld(): boolean
+		if glideActionHeld then
+			return true
+		end
+		if hudRef and hudRef.IsGlideHeld and hudRef.IsGlideHeld() then
+			return true
+		end
+		return UserInputService:IsKeyDown(Enum.KeyCode.Space)
+			or UserInputService:IsKeyDown(Enum.KeyCode.ButtonA)
+	end
+
 	-- Cross-platform double jump (Keyboard Space, Gamepad A, Mobile native Jump button)
 	UserInputService.JumpRequest:Connect(onJumpRequest)
 
-	-- Track grounded state for coyote time
+	-- Track grounded state for coyote time + cross-platform Energy Glide (once unlocked!)
 	RunService.Heartbeat:Connect(function()
+		local glidingNow = false
 		if isGrounded() then
 			lastGroundedTime = os.clock()
 			if not hasDoubleJump then
@@ -237,6 +340,20 @@ function MovementController.Init(remotes: Folder, hudController: any)
 				if hudRef then
 					hudRef.SetDoubleJumpReady(true)
 				end
+			end
+		elseif localPlayer:GetAttribute("HasGlide") == true and hrp and humanoid and humanoid.Health > 0 then
+			if isGlideInputHeld() and hrp.AssemblyLinearVelocity.Y < -11 then
+				local v = hrp.AssemblyLinearVelocity
+				hrp.AssemblyLinearVelocity = Vector3.new(v.X, -11, v.Z)
+				glidingNow = true
+			end
+		end
+
+		if glidingNow ~= glideReported then
+			glideReported = glidingNow
+			setGlideFx(glidingNow)
+			if hudRef then
+				hudRef.SetGlideState(glidingNow)
 			end
 		end
 	end)
@@ -260,4 +377,3 @@ function MovementController.Init(remotes: Folder, hudController: any)
 end
 
 return MovementController
-

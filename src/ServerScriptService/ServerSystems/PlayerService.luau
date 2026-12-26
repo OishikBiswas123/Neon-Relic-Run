@@ -1,4 +1,4 @@
-﻿--!strict
+--!strict
 -- PlayerService.luau
 -- Manages initial replicated player stats, safe spawning, and void-fall recovery.
 
@@ -11,16 +11,21 @@ local GameConfig = require(ReplicatedStorage.Configurations.GameConfig)
 local PlayerService = {}
 
 local function initAttributes(player: Player)
-	player:SetAttribute("Level", 1)
-	player:SetAttribute("XP", 0)
-	player:SetAttribute("XPToNext", GameConfig.Progression.BaseXPToLevel)
-	player:SetAttribute("RelicEnergy", 0)
-	player:SetAttribute("StarTokens", 0)
-	player:SetAttribute("DimensionFragments", 0)
+	-- DataService owns persisted progression attributes and syncs them on load.
+	-- Only seed fallback defaults when a player joins before data has loaded so
+	-- we never overwrite already-loaded or later-synced values.
+	if player:GetAttribute("Level") == nil then
+		player:SetAttribute("Level", 1)
+		player:SetAttribute("XP", 0)
+		player:SetAttribute("XPToNext", GameConfig.Progression.BaseXPToLevel)
+		player:SetAttribute("RelicEnergy", 0)
+		player:SetAttribute("StarTokens", 0)
+		player:SetAttribute("DimensionFragments", 0)
+		player:SetAttribute("CompletedCrystalKingdom", false)
+		player:SetAttribute("UnlockedLavaAbyss", false)
+	end
 	player:SetAttribute("CurrentDimension", "NeonSanctuary")
 	player:SetAttribute("UnlockedCrystalKingdom", true)
-	player:SetAttribute("CompletedCrystalKingdom", false)
-	player:SetAttribute("UnlockedLavaAbyss", false)
 end
 
 function PlayerService.TeleportCharacter(player: Player, targetPos: Vector3, lookAtPos: Vector3?)
@@ -45,7 +50,8 @@ local function onCharacterAdded(player: Player, character: Model)
 		return
 	end
 
-	humanoid.WalkSpeed = GameConfig.Movement.BaseWalkSpeed
+	local speedAttr = player:GetAttribute("WalkSpeedStat")
+	humanoid.WalkSpeed = if typeof(speedAttr) == "number" then speedAttr else GameConfig.Movement.BaseWalkSpeed
 	humanoid.UseJumpPower = false
 	humanoid.JumpHeight = GameConfig.Movement.BaseJumpHeight
 
@@ -96,4 +102,3 @@ function PlayerService.Init()
 end
 
 return PlayerService
-
