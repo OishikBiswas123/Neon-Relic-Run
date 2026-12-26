@@ -19,6 +19,8 @@ local function initAttributes(player: Player)
 	player:SetAttribute("DimensionFragments", 0)
 	player:SetAttribute("CurrentDimension", "NeonSanctuary")
 	player:SetAttribute("UnlockedCrystalKingdom", true)
+	player:SetAttribute("CompletedCrystalKingdom", false)
+	player:SetAttribute("UnlockedLavaAbyss", false)
 end
 
 function PlayerService.TeleportCharacter(player: Player, targetPos: Vector3, lookAtPos: Vector3?)
@@ -85,11 +87,9 @@ function PlayerService.Init()
 			local character = player.Character
 			local hrp = character and character:FindFirstChild("HumanoidRootPart")
 			if hrp and hrp:IsA("BasePart") and hrp.Position.Y < GameConfig.Movement.VoidRespawnY then
-				if player:GetAttribute("CurrentDimension") == "CrystalKingdom" then
-					PlayerService.TeleportCharacter(player, GameConfig.CrystalGateway.ArrivalPosition, GameConfig.CrystalGateway.ArrivalLookAt)
-				else
-					PlayerService.TeleportCharacter(player, GameConfig.Hub.SpawnPosition, GameConfig.Hub.SpawnLookAt)
-				end
+				local CheckpointService = require(script.Parent.CheckpointService)
+				local pos, look = CheckpointService.GetRespawnPos(player)
+				PlayerService.TeleportCharacter(player, pos, look)
 			end
 		end
 	end)

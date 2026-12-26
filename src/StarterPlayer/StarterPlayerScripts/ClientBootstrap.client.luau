@@ -12,15 +12,19 @@ if not remotes then
 end
 
 local WorldVFXController = require(Controllers.WorldVFXController)
+local CollectibleVFXController = require(Controllers.CollectibleVFXController)
 local HUDController = require(Controllers.HUDController)
 local MovementController = require(Controllers.MovementController)
 
 WorldVFXController.Init()
+CollectibleVFXController.Init()
 HUDController.Init()
 MovementController.Init(remotes, HUDController)
 
 local portalTransition = remotes:WaitForChild("PortalTransition") :: RemoteEvent
 local notify = remotes:WaitForChild("Notify") :: RemoteEvent
+local collectibleClaimed = remotes:WaitForChild("CollectibleClaimed") :: RemoteEvent
+local bossState = remotes:WaitForChild("BossState") :: RemoteEvent
 
 portalTransition.OnClientEvent:Connect(function(title: string, subtitle: string)
 	HUDController.PlayPortalTransition(title, subtitle)
@@ -30,9 +34,17 @@ notify.OnClientEvent:Connect(function(message: string, kind: string?)
 	HUDController.ShowToast(message, kind)
 end)
 
+collectibleClaimed.OnClientEvent:Connect(function(id: string, pos: Vector3, kind: string)
+	CollectibleVFXController.OnClaimed(id, pos, kind)
+end)
+
+bossState.OnClientEvent:Connect(function(visible: boolean, name: string, hp: number, maxHp: number)
+	HUDController.SetBossState(visible, name, hp, maxHp)
+end)
+
 task.delay(1.1, function()
 	HUDController.ShowToast("Welcome to The Neon Sanctuary! Step into the Crystal Kingdom portal ahead.", "info")
 end)
 
-print("[NeonRelicRun] Client Phase 1 initialized cleanly.")
+print("[NeonRelicRun] Client Phase 2 initialized cleanly.")
 

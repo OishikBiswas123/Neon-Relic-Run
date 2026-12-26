@@ -8,6 +8,8 @@ local RemoteNames = {
 	RequestPortalEnter = "RequestPortalEnter",
 	PortalTransition = "PortalTransition",
 	Notify = "Notify",
+	CollectibleClaimed = "CollectibleClaimed",
+	BossState = "BossState",
 }
 
 return table.freeze(RemoteNames)

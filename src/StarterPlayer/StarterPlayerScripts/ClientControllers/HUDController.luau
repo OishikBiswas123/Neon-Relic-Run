@@ -28,6 +28,10 @@ local transitionSub: TextLabel? = nil
 local infoModal: Frame? = nil
 local infoModalTitle: TextLabel? = nil
 local infoModalBody: TextLabel? = nil
+local bossFrame: Frame? = nil
+local bossNameLabel: TextLabel? = nil
+local bossHPFill: Frame? = nil
+local bossHPText: TextLabel? = nil
 
 local onDashRequested: (() -> ())? = nil
 local toastToken = 0
@@ -172,6 +176,21 @@ end
 
 function HUDController.BindDashCallback(cb: () -> ())
 	onDashRequested = cb
+end
+
+function HUDController.SetBossState(visible: boolean, name: string, hp: number, maxHp: number)
+	if not bossFrame or not bossNameLabel or not bossHPFill or not bossHPText then
+		return
+	end
+	bossFrame.Visible = visible
+	if visible then
+		bossNameLabel.Text = name
+		local ratio = math.clamp(hp / math.max(1, maxHp), 0, 1)
+		TweenService:Create(bossHPFill, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = UDim2.fromScale(ratio, 1),
+		}):Play()
+		bossHPText.Text = string.format("%d / %d HP", math.max(0, math.floor(hp)), math.floor(maxHp))
+	end
 end
 
 function HUDController.Init()
@@ -396,7 +415,7 @@ function HUDController.Init()
 
 		local curDim = localPlayer:GetAttribute("CurrentDimension")
 		if curDim == "CrystalKingdom" then
-			locLabel.Text = "CRYSTAL KINGDOM • GATEWAY"
+			locLabel.Text = "CRYSTAL KINGDOM"
 			locLabel.TextColor3 = Theme.Colors.Cyan
 			locDot.BackgroundColor3 = Theme.Colors.Green
 		else
@@ -751,6 +770,66 @@ function HUDController.Init()
 	trSub.ZIndex = 51
 	trSub.Parent = trans
 	transitionSub = trSub
+
+	-- === GUARDIAN BOSS HEALTH BAR ===
+	local bf = Instance.new("Frame")
+	bf.Name = "BossHealthBar"
+	bf.Size = UDim2.new(0, 440, 0, 62)
+	bf.AnchorPoint = Vector2.new(0.5, 0)
+	bf.Position = UDim2.new(0.5, 0, 0, 114)
+	bf.BackgroundColor3 = Theme.Colors.Panel
+	bf.BackgroundTransparency = 0.08
+	bf.Visible = false
+	bf.ZIndex = 18
+	bf.Parent = gui
+	makeCorner(bf, Theme.CornerRadius.Medium)
+	makeStroke(bf, Theme.Colors.Pink, 2, 0.12)
+	bossFrame = bf
+
+	local bName = Instance.new("TextLabel")
+	bName.Size = UDim2.new(0.66, -12, 0, 22)
+	bName.Position = UDim2.new(0, 14, 0, 7)
+	bName.BackgroundTransparency = 1
+	bName.Font = Theme.Fonts.Heading
+	bName.Text = "THE CRYSTAL SENTINEL"
+	bName.TextColor3 = Theme.Colors.White
+	bName.TextSize = 13
+	bName.TextXAlignment = Enum.TextXAlignment.Left
+	bName.ZIndex = 19
+	bName.Parent = bf
+	bossNameLabel = bName
+
+	local bHpTxt = Instance.new("TextLabel")
+	bHpTxt.Size = UDim2.new(0.34, -14, 0, 22)
+	bHpTxt.Position = UDim2.new(0.66, 0, 0, 7)
+	bHpTxt.BackgroundTransparency = 1
+	bHpTxt.Font = Theme.Fonts.Mono
+	bHpTxt.Text = "300 / 300 HP"
+	bHpTxt.TextColor3 = Theme.Colors.Pink
+	bHpTxt.TextSize = 12
+	bHpTxt.TextXAlignment = Enum.TextXAlignment.Right
+	bHpTxt.ZIndex = 19
+	bHpTxt.Parent = bf
+	bossHPText = bHpTxt
+
+	local bBg = Instance.new("Frame")
+	bBg.Size = UDim2.new(1, -28, 0, 16)
+	bBg.Position = UDim2.new(0, 14, 0, 34)
+	bBg.BackgroundColor3 = Theme.Colors.Background
+	bBg.ZIndex = 19
+	bBg.Parent = bf
+	makeCorner(bBg, Theme.CornerRadius.Pill)
+
+	local bFill = Instance.new("Frame")
+	bFill.Size = UDim2.fromScale(1, 1)
+	bFill.BackgroundColor3 = Theme.Colors.Pink
+	bFill.ZIndex = 20
+	bFill.Parent = bBg
+	makeCorner(bFill, Theme.CornerRadius.Pill)
+	local bGrad = Instance.new("UIGradient")
+	bGrad.Color = ColorSequence.new(Theme.Colors.Coral, Theme.Colors.Pink)
+	bGrad.Parent = bFill
+	bossHPFill = bFill
 end
 
 return HUDController

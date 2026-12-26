@@ -8,6 +8,7 @@ local Workspace = game:GetService("Workspace")
 
 local DimensionsConfig = require(ReplicatedStorage.Configurations.DimensionsConfig)
 local GameConfig = require(ReplicatedStorage.Configurations.GameConfig)
+local CheckpointService = require(script.Parent.CheckpointService)
 local PlayerService = require(script.Parent.PlayerService)
 local SecurityService = require(script.Parent.SecurityService)
 
@@ -53,24 +54,28 @@ function PortalService.Init(remotes: Folder)
 		end
 
 		local unlocked = dim.UnlockedByDefault == true
+			or (dimId == "LavaAbyss" and player:GetAttribute("UnlockedLavaAbyss") == true)
 		if not unlocked then
 			notify:FireClient(player, dim.Name .. " is locked — " .. dim.UnlockRequirementText, "warning")
 			return
 		end
 
 		if dimId == "CrystalKingdom" then
-			portalTransition:FireClient(player, "Crystal Kingdom", "Entering Gateway Outpost...")
+			portalTransition:FireClient(player, "Crystal Kingdom", "Entering The Lost Crystal Dimension...")
 			task.delay(0.45, function()
 				if player.Parent then
 					player:SetAttribute("CurrentDimension", "CrystalKingdom")
+					CheckpointService.ResetForDimension(player, "CrystalKingdom")
 					PlayerService.TeleportCharacter(player, GameConfig.CrystalGateway.ArrivalPosition, GameConfig.CrystalGateway.ArrivalLookAt)
 				end
 			end)
 			task.delay(1.0, function()
 				if player.Parent then
-					notify:FireClient(player, "Welcome to Crystal Kingdom Gateway! Full course & Guardian in Phase 2.", "success")
+					notify:FireClient(player, "Welcome to Crystal Kingdom! Cross the bridge, find the secret chamber & defeat The Crystal Sentinel!", "success")
 				end
 			end)
+		elseif dimId == "LavaAbyss" then
+			notify:FireClient(player, "Lava Abyss is UNLOCKED! Its full volcanic world arrives in Phase 5.", "success")
 		end
 	end
 
@@ -88,6 +93,7 @@ function PortalService.Init(remotes: Folder)
 		task.delay(0.45, function()
 			if player.Parent then
 				player:SetAttribute("CurrentDimension", "NeonSanctuary")
+				CheckpointService.ResetForDimension(player, "NeonSanctuary")
 				PlayerService.TeleportCharacter(player, GameConfig.Hub.SpawnPosition, GameConfig.Hub.SpawnLookAt)
 			end
 		end)
@@ -125,24 +131,31 @@ function PortalService.Init(remotes: Folder)
 		end
 	end
 
-	-- Connect Return Portal inside Crystal Kingdom Gateway
-	local gateway = Workspace:FindFirstChild("Dimensions") and Workspace.Dimensions:FindFirstChild("CrystalKingdom_Gateway")
-	local retModel = gateway and gateway:FindFirstChild("ReturnToSanctuary")
-	local retGate = retModel and retModel:FindFirstChild("ReturnGate")
-	if retGate and retGate:IsA("BasePart") then
-		local prompt = retGate:FindFirstChildOfClass("ProximityPrompt")
-		if prompt then
-			prompt.Triggered:Connect(function(player)
-				returnToHub(player, retGate)
-			end)
-		end
-		retGate.Touched:Connect(function(hit)
-			local char = hit.Parent
-			local player = char and Players:GetPlayerFromCharacter(char)
-			if player then
-				returnToHub(player, retGate)
+	-- Connect ALL Return Portals inside Crystal Kingdom (Start & Victory!)
+	local ckFolder = Workspace:FindFirstChild("Dimensions") and Workspace.Dimensions:FindFirstChild("CrystalKingdom")
+	local ckPortals = ckFolder and ckFolder:FindFirstChild("Portals")
+	if ckPortals then
+		for _, retModel in ipairs(ckPortals:GetChildren()) do
+			local retGate = retModel:FindFirstChild("ReturnGate")
+			if retGate and retGate:IsA("BasePart") then
+				local prompt = retGate:FindFirstChildOfClass("ProximityPrompt")
+				if prompt then
+					prompt.Triggered:Connect(function(player)
+						returnToHub(player, retGate)
+					end)
+				end
+				retGate.Touched:Connect(function(hit)
+					if retGate.Transparency > 0.6 then
+						return -- Ignore closed Victory Portal before boss defeat
+					end
+					local char = hit.Parent
+					local player = char and Players:GetPlayerFromCharacter(char)
+					if player then
+						returnToHub(player, retGate)
+					end
+				end)
 			end
-		end)
+		end
 	end
 
 	-- Connect Hub Station Preview Prompts

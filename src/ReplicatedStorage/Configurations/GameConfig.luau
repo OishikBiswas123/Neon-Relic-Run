@@ -24,8 +24,8 @@ local GameConfig = {
 	},
 
 	CrystalGateway = {
-		ArrivalPosition = Vector3.new(0, 22, -248),
-		ArrivalLookAt = Vector3.new(0, 22, -276),
+		ArrivalPosition = Vector3.new(0, 22.5, -280),
+		ArrivalLookAt = Vector3.new(0, 22.5, -340),
 	},
 
 	Abilities = {

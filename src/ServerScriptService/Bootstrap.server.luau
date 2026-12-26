@@ -24,14 +24,24 @@ for _, remoteName in pairs(Names) do
 end
 
 local SecurityService = require(ServerSystems.SecurityService)
+local CurrencyService = require(ServerSystems.CurrencyService)
 local PlayerService = require(ServerSystems.PlayerService)
+local CheckpointService = require(ServerSystems.CheckpointService)
+local ObstacleService = require(ServerSystems.ObstacleService)
+local CollectibleService = require(ServerSystems.CollectibleService)
+local GuardianService = require(ServerSystems.GuardianService)
 local AbilityService = require(ServerSystems.AbilityService)
 local PortalService = require(ServerSystems.PortalService)
 
 SecurityService.Init()
+CurrencyService.Init(remotes)
 PlayerService.Init()
+CheckpointService.Init(remotes)
+ObstacleService.Init()
+CollectibleService.Init(remotes)
+GuardianService.Init(remotes)
 AbilityService.Init(remotes)
 PortalService.Init(remotes)
 
-print("[NeonRelicRun] Server Phase 1 initialized cleanly.")
+print("[NeonRelicRun] Server Phase 2 initialized cleanly.")
 
