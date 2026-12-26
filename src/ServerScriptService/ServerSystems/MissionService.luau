@@ -1,7 +1,8 @@
 --!strict
 -- MissionService.luau
--- Server-authoritative Daily Missions & automatic permanent Achievements.
+-- Server-authoritative Daily Missions (UTC daily reset) & automatic permanent Achievements.
 
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local MissionsConfig = require(ReplicatedStorage.Configurations.MissionsConfig)
@@ -21,6 +22,18 @@ local function getStatValue(d: any, key: string): number
 		return v
 	elseif typeof(v) == "boolean" then
 		return v and 1 or 0
+	end
+	return 0
+end
+
+local function getDailyValue(d: any, track: string): number
+	local progress = d.DailyProgress
+	if typeof(progress) ~= "table" then
+		return 0
+	end
+	local v = progress[track]
+	if typeof(v) == "number" then
+		return v
 	end
 	return 0
 end
@@ -52,12 +65,21 @@ function MissionService.Init(remotes: Folder)
 	notifyRemote = remotes:WaitForChild("Notify") :: RemoteEvent
 	local claimRemote = remotes:WaitForChild("RequestClaimMission") :: RemoteEvent
 
+	DataService.OnPlayerLoaded(function(player)
+		DataService.EnsureDaily(player)
+		MissionService.EvaluateAchievements(player)
+	end)
+
 	claimRemote.OnServerEvent:Connect(function(player, missionId)
 		if not SecurityService.Allow(player, "Mission", 4) or typeof(missionId) ~= "string" then
 			return
 		end
 		local d = DataService.Get(player)
-		if not d or d.ClaimedMissions[missionId] then
+		if not d then
+			return
+		end
+		DataService.EnsureDaily(player)
+		if d.ClaimedMissions[missionId] then
 			return
 		end
 		local found = nil
@@ -70,15 +92,34 @@ function MissionService.Init(remotes: Folder)
 		if not found then
 			return
 		end
-		if getStatValue(d, found.StatKey) < found.Goal then
-			notifyRemote:FireClient(player, "Mission not complete yet!", "warning")
+		if getDailyValue(d, found.Track) < found.Goal then
+			if notifyRemote then
+				notifyRemote:FireClient(player, "Daily mission not complete yet!", "warning")
+			end
 			return
 		end
 		d.ClaimedMissions[missionId] = true
 		CurrencyService.AddCurrency(player, "StarTokens", found.RewardStars)
 		CurrencyService.AddXP(player, found.RewardXP)
 		DataService.SyncClient(player)
-		notifyRemote:FireClient(player, string.format("Mission Claimed! +%d Stars, +%d XP", found.RewardStars, found.RewardXP), "success")
+		if notifyRemote then
+			notifyRemote:FireClient(player, string.format("Daily Mission Claimed! +%d Stars, +%d XP", found.RewardStars, found.RewardXP), "success")
+		end
+	end)
+
+	-- Refresh daily progress/claims for players online when the UTC day rolls over.
+	task.spawn(function()
+		while true do
+			task.wait(30)
+			for _, player in ipairs(Players:GetPlayers()) do
+				if DataService.Get(player) and DataService.EnsureDaily(player) then
+					DataService.SyncClient(player)
+					if notifyRemote then
+						notifyRemote:FireClient(player, "Daily Missions refreshed! New daily objectives are ready.", "info")
+					end
+				end
+			end
+		end
 	end)
 end
 

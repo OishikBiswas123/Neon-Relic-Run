@@ -1,37 +1,37 @@
 --!strict
 -- MissionsConfig.luau
--- Daily Missions & permanent Exploration Achievements.
+-- Daily Missions (progress resets each UTC day) & permanent Exploration Achievements.
 
 local MissionsConfig = {
 	DailyMissions = {
 		{
 			Id = "Daily_Energy50",
-			Title = "Gather 50 Relic Energy",
-			StatKey = "LifetimeEnergy",
+			Title = "Gather 50 Relic Energy today",
+			Track = "Energy",
 			Goal = 50,
 			RewardStars = 10,
 			RewardXP = 60,
 		},
 		{
 			Id = "Daily_Fragments2",
-			Title = "Collect 2 Crystal Fragments",
-			StatKey = "LifetimeFragments",
+			Title = "Collect 2 Crystal Fragments today",
+			Track = "Fragments",
 			Goal = 2,
 			RewardStars = 15,
 			RewardXP = 80,
 		},
 		{
 			Id = "Daily_Secret1",
-			Title = "Discover a Hidden Chamber",
-			StatKey = "FoundSecret",
+			Title = "Discover a Hidden Chamber today",
+			Track = "Secret",
 			Goal = 1,
 			RewardStars = 20,
 			RewardXP = 100,
 		},
 		{
 			Id = "Daily_Boss1",
-			Title = "Defeat The Crystal Sentinel",
-			StatKey = "TotalDefeats",
+			Title = "Defeat The Crystal Sentinel today",
+			Track = "Boss",
 			Goal = 1,
 			RewardStars = 30,
 			RewardXP = 150,

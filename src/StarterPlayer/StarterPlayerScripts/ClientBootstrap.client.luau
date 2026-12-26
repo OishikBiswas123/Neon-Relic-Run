@@ -34,6 +34,7 @@ local notify = remotes:WaitForChild("Notify") :: RemoteEvent
 local collectibleClaimed = remotes:WaitForChild("CollectibleClaimed") :: RemoteEvent
 local bossState = remotes:WaitForChild("BossState") :: RemoteEvent
 local syncProgression = remotes:WaitForChild("SyncProgression") :: RemoteEvent
+local requestProgressSync = remotes:WaitForChild("RequestProgressSync") :: RemoteEvent
 local openStationModal = remotes:WaitForChild("OpenStationModal") :: RemoteEvent
 
 portalTransition.OnClientEvent:Connect(function(title: string, subtitle: string)
@@ -55,6 +56,9 @@ end)
 syncProgression.OnClientEvent:Connect(function(snapshot: any)
 	ProgressionUIController.OnProgressionSynced(snapshot)
 end)
+
+-- Fetch the current server snapshot now that our remotes are connected.
+requestProgressSync:FireServer()
 
 openStationModal.OnClientEvent:Connect(function(tabName: string)
 	ProgressionUIController.OpenTab(tabName)

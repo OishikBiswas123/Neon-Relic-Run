@@ -11,6 +11,7 @@ local RemoteNames = {
 	CollectibleClaimed = "CollectibleClaimed",
 	BossState = "BossState",
 	SyncProgression = "SyncProgression",
+	RequestProgressSync = "RequestProgressSync",
 	RequestUpgrade = "RequestUpgrade",
 	RequestAdoptPet = "RequestAdoptPet",
 	RequestEquipPet = "RequestEquipPet",

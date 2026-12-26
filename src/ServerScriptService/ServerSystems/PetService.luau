@@ -211,8 +211,8 @@ function PetService.Init(remotes: Folder)
 		d.RelicEnergy -= PetsConfig.AdoptCostEnergy
 		local pet = rollRandomPet()
 		table.insert(d.Pets, pet.Id)
-		-- Auto-equip if player has an open slot!
-		if #d.EquippedPets < PetsConfig.MaxEquippedSlots and not table.find(d.EquippedPets, pet.Id) then
+		-- Auto-equip if player has an open slot (duplicate pets can each fill a slot).
+		if #d.EquippedPets < PetsConfig.MaxEquippedSlots then
 			table.insert(d.EquippedPets, pet.Id)
 			PetService.RebuildVisuals(player)
 		end
@@ -231,11 +231,23 @@ function PetService.Init(remotes: Folder)
 		if not d or not petById[petId] then
 			return
 		end
-		if not table.find(d.Pets, petId) or table.find(d.EquippedPets, petId) then
+		local ownedCount = 0
+		for _, id in ipairs(d.Pets) do
+			if id == petId then
+				ownedCount += 1
+			end
+		end
+		local equippedCount = 0
+		for _, id in ipairs(d.EquippedPets) do
+			if id == petId then
+				equippedCount += 1
+			end
+		end
+		if equippedCount >= ownedCount then
 			return
 		end
 		if #d.EquippedPets >= PetsConfig.MaxEquippedSlots then
-			notify:FireClient(player, "All 3 pet slots are full! Unequip one first.", "warning")
+			notify:FireClient(player, string.format("All %d pet slots are full! Unequip one first.", PetsConfig.MaxEquippedSlots), "warning")
 			return
 		end
 		table.insert(d.EquippedPets, petId)

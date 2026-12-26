@@ -52,6 +52,12 @@ function GuardianService.Init(remotes: Folder)
 	local rewardedUsers: { [number]: boolean } = {}
 	local invulnUntil: { [number]: number } = {}
 
+	Players.PlayerRemoving:Connect(function(player)
+		engagedUsers[player.UserId] = nil
+		rewardedUsers[player.UserId] = nil
+		invulnUntil[player.UserId] = nil
+	end)
+
 	local function setVictoryPortalOpen(open: boolean)
 		if not victoryPortal then
 			return
@@ -256,9 +262,11 @@ function GuardianService.Init(remotes: Folder)
 				rewardedUsers[player.UserId] = true
 				local d = DataService.Get(player)
 				if d then
+					DataService.EnsureDaily(player)
 					d.CompletedCrystalKingdom = true
 					d.UnlockedLavaAbyss = true
 					d.TotalDefeats += 1
+					d.DailyProgress.Boss += 1
 				end
 				player:SetAttribute("CompletedCrystalKingdom", true)
 				player:SetAttribute("UnlockedLavaAbyss", true)

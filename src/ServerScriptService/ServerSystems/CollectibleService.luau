@@ -84,7 +84,9 @@ function CollectibleService.Init(remotes: Folder)
 							elseif item.kind == "SecretChest" then
 								local d = DataService.Get(player)
 								if d then
+									DataService.EnsureDaily(player)
 									d.FoundSecret = math.max(d.FoundSecret, 1)
+									d.DailyProgress.Secret += 1
 								end
 								CurrencyService.AddCurrency(player, "DimensionFragments", 3)
 								CurrencyService.AddCurrency(player, "RelicEnergy", 100)

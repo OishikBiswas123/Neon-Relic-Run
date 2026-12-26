@@ -37,13 +37,17 @@ function CurrencyService.AddCurrency(player: Player, attrName: string, amount: n
 	local d = DataService.Get(player)
 	if d then
 		if attrName == "RelicEnergy" then
+			DataService.EnsureDaily(player)
 			d.RelicEnergy += finalAmount
 			d.LifetimeEnergy += finalAmount
+			d.DailyProgress.Energy += finalAmount
 		elseif attrName == "StarTokens" then
 			d.StarTokens += finalAmount
 		elseif attrName == "DimensionFragments" then
+			DataService.EnsureDaily(player)
 			d.DimensionFragments += finalAmount
 			d.LifetimeFragments += finalAmount
+			d.DailyProgress.Fragments += finalAmount
 		end
 		DataService.SyncClient(player)
 		emitProgress(player)
@@ -61,6 +65,7 @@ function CurrencyService.AddXP(player: Player, amount: number)
 	if not d then
 		return
 	end
+	DataService.EnsureDaily(player)
 	d.XP += math.floor(amount)
 	local leveledUp = false
 	while d.XP >= d.XPToNext do

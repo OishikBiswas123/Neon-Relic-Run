@@ -29,8 +29,12 @@ function AbilityService.Init(remotes: Folder)
 		end
 		local now = os.clock()
 		local last = lastDashByUser[player.UserId] or 0
+		-- DashCooldown is set by UpgradeService (RapidDash); fall back to base config.
+		local rawCooldown = player:GetAttribute("DashCooldown")
+		local dashCooldown = if typeof(rawCooldown) == "number" then rawCooldown else GameConfig.Movement.DashCooldown
+		dashCooldown = math.max(0.1, dashCooldown)
 		-- Allow small network jitter tolerance (0.15s) while enforcing cooldown
-		if now - last < (GameConfig.Movement.DashCooldown - 0.15) then
+		if now - last < (dashCooldown - 0.15) then
 			return
 		end
 		lastDashByUser[player.UserId] = now
