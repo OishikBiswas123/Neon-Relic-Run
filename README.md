@@ -12,4 +12,7 @@ A Roblox multiplayer adventure, obby, collection, and guardian battle game built
 ## Current Milestone
 - **Phase 1 (Complete):** The Neon Sanctuary Hub, 6 Dimension Portals, Double Jump & Neon Dash (`InputActionSystem`), responsive `MainHUD`, and void-fall recovery.
 - **Phase 2 (Complete):** Full playable **Crystal Kingdom** dimension (5 zones, crystal waterfall, disappearing bridges, moving platforms, hidden crystal chamber chest, rotating beam gauntlet, 4 checkpoints, collectibles, **The Crystal Sentinel** guardian boss battle with HUD health bar & Lava Abyss unlock).
-- **Phase 3 (Next):** DataStore saving, ability upgrades, pet companions, missions & achievements, Relic Museum.
+- **Phase 3 (Complete — locally recovered & hardened):** Server-authoritative DataStore persistence with validation/retries/autosave, functional **Upgrade Station** (all 5 upgrades), **Pet Sanctuary** (14 companions, follow models, duplicate copies in separate equip slots, rarity odds), real **Daily Missions** with UTC-day rollover plus 6 permanent achievements, Relic Museum collection panel, responsive phone/tablet/desktop HUD without UIScale shrinking, live Magnet & cross-platform Energy Glide ability slots, and `"Open"` station prompts.
+  - Verified in local Studio with 27/27 scripts matching `src/` byte-for-byte on local branch `phase3-recovery`.
+  - Local-only recovery work: **not pushed** to GitHub and **not published** to Roblox. Cloud DataStore persistence and physical-glide input still require a follow-up live test on a published place.
+- **Phase 4 (Next):** Multiplayer & Social — OrderedDataStore leaderboards, time-trial race mode, group exploration/shared guardian encounters, optional party support.
