@@ -18,6 +18,8 @@ local RemoteNames = {
 	RequestUnequipPet = "RequestUnequipPet",
 	RequestClaimMission = "RequestClaimMission",
 	OpenStationModal = "OpenStationModal",
+	RequestLeaderboard = "RequestLeaderboard",
+	LeaderboardData = "LeaderboardData",
 }
 
 return table.freeze(RemoteNames)

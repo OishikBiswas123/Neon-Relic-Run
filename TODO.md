@@ -31,10 +31,17 @@
 > `phase3-recovery` is pushed to `origin/phase3-recovery` with Stage 1, Stage 2, Stage 4, and handoff hardening commits. A pull request into `main` is open for review (not merged); `main` remains on Phase 2. No Roblox publish has been performed.
 
 ## Phase 4: Multiplayer & Social
-- [ ] Server & global `OrderedDataStore` leaderboards
-- [ ] Time-trial race mode & replayable personal bests
-- [ ] Group exploration & shared Guardian encounters
-- [ ] Optional party support (`Player.PartyId` / `SocialService`)
+### Stage 1: Leaderboard Foundation & Persistence (COMPLETE on `phase4-stage1`, awaiting review)
+- [x] `LeaderboardConfig` with four approved categories (`CrystalSpeedrun` Lower `BestCrystalTimeMs`; `SentinelVictories`, `LifetimeRelicEnergy`, `LifetimeCrystalFragments` Higher), bounds, store names, and traffic controls
+- [x] `DataService` schema v3 with `BestCrystalTimeMs` migration/default/validation/sync/attribute, lease-expiry tracking, and `IsWritable` guard for read-only/blocked/expired sessions
+- [x] `LeaderboardService` with monotonic `UpdateAsync` writes, coalescing/backoff queue, flush spacing, cached top-N global reads, live server rankings, validated/rate-limited read remote, and unpublished preview fallback
+- [x] Bootstrap load/progression hooks (single subscription, dedup via service); `RemoteNames` leaderboard entries
+- [x] Standalone tests 53/53, Studio compile 29/29, `src/` ↔ `Place1.rbxl` parity 29/29, local preview live playtest
+- [ ] Published cloud `OrderedDataStore` verification (pending explicit publish approval)
+### Remaining Stages (not started)
+- [ ] Stage 2: Crystal Kingdom time-trial race mode, prompt-arms-start timing, invalid-run rules, replayable PB recording, `RECORDS` nav/UI
+- [ ] Later stages: Group exploration & shared Guardian encounters
+- [ ] Later stages: Optional party support (`Player.PartyId` / `SocialService`)
 
 ## Phase 5: Expansion Dimensions (Reusable Architecture)
 - [ ] Dimension 2: Lava Abyss (Guardian: The Inferno Titan)

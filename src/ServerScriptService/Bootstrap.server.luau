@@ -25,6 +25,7 @@ end
 
 local SecurityService = require(ServerSystems.SecurityService)
 local DataService = require(ServerSystems.DataService)
+local LeaderboardService = require(ServerSystems.LeaderboardService)
 local PetService = require(ServerSystems.PetService)
 local CurrencyService = require(ServerSystems.CurrencyService)
 local MissionService = require(ServerSystems.MissionService)
@@ -39,6 +40,7 @@ local PortalService = require(ServerSystems.PortalService)
 
 SecurityService.Init()
 DataService.Init(remotes)
+LeaderboardService.Init(remotes)
 CurrencyService.Init(remotes)
 MissionService.Init(remotes)
 PetService.Init(remotes)
@@ -51,12 +53,16 @@ GuardianService.Init(remotes)
 AbilityService.Init(remotes)
 PortalService.Init(remotes)
 
--- Hook automatic Achievement evaluation to live progression events
+-- Hook progression events once: achievements, then leaderboard projection sync.
+DataService.OnPlayerLoaded(function(player, _data)
+	LeaderboardService.SyncFromData(player)
+end)
 CurrencyService.OnProgress(function(player)
 	MissionService.EvaluateAchievements(player)
+	LeaderboardService.SyncFromData(player)
 end)
 PetService.OnPetAdopted(function(player)
 	MissionService.EvaluateAchievements(player)
 end)
 
-print("[NeonRelicRun] Server Phase 3 initialized cleanly.")
+print("[NeonRelicRun] Server Phase 4 Stage 1 initialized cleanly.")

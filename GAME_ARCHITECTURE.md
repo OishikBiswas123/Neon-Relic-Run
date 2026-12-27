@@ -15,7 +15,8 @@ ReplicatedStorage
 │   ├── GameConfig          # Movement, ability curves, currencies, rarities
 │   ├── PetsConfig          # 14 companions, rarities, adoption cost, 3 equip slots
 │   ├── UpgradesConfig      # 5 ability upgrades, costs, per-level values
-│   └── MissionsConfig      # Daily mission tracks/goals + permanent achievements
+│   ├── MissionsConfig      # Daily mission tracks/goals + permanent achievements
+│   └── LeaderboardConfig   # 4 leaderboard categories, stat sources/directions, bounds, store names, traffic caps
 ├── Remotes                 # Created/validated by server bootstrap on startup
 └── Assets                  # Prefabs, VFX templates, pet/crystal models (Phase 2+)
 
@@ -23,7 +24,8 @@ ServerScriptService
 ├── Bootstrap               # Single entry point that initializes services in dependency order
 └── ServerSystems
     ├── SecurityService     # Rate limiting, sanity checks, server-authoritative validation
-    ├── DataService         # UserId-keyed DataStore persistence: UpdateAsync envelopes, session leases/version checks, retries, validation, coalesced saves, autosave, UTC daily reset, memory fallback
+    ├── DataService         # UserId-keyed DataStore persistence: UpdateAsync envelopes, session leases/version checks, retries, validation, coalesced saves, autosave, UTC daily reset, IsWritable lease guard, memory fallback
+    ├── LeaderboardService  # Server-authoritative OrderedDataStore projections: monotonic writes, coalesced bounded queue/backoff, cached top-N global reads, live server rankings, validated read remote, preview fallback
     ├── PlayerService       # Player loading, spawn/respawn, attribute seeding, checkpoint & void safety
     ├── CurrencyService     # Relic Energy, Star Tokens, Dimension Fragments, XP/Level-Up, daily progress tracking
     ├── PortalService       # Server-validated dimension portal entry/return + "Open" station prompts
@@ -98,3 +100,5 @@ Workspace
   - Unlock eligibility from server-owned player state
 - DataStore keys use `NRR_Player_<UserId>` for automated RTBF compliance. Each record is stored in an `NRR_Envelope_v1` wrapper with a per-session lease and save version; writes use `UpdateAsync` and are rejected if the lease owner/version no longer matches, preventing cross-server concurrent sessions from overwriting newer progress. The wrapper also provides retry loops, value validation/reconciliation against `ReplicatedStorage.Configurations`, serialized/coalesced same-server saves, load-failure save blocking, autosave, bounded final-save retries, and `BindToClose` waiting for pending saves. Legacy raw saves are migrated on first claim. Unpublished local Studio places use an explicit in-memory fallback because cloud DataStores require a published place.
 - Clients only receive deep-copied progression snapshots; all currency, XP, upgrades, pet adoption/equip, missions, and boss rewards are server-authoritative and synchronized after mutation.
+- Leaderboards mirror server-owned `DataService` stats only; clients never submit scores. `LeaderboardService` reads values through `DataService.IsWritable` (live unblocked session with an unexpired lease), validates category/scope and rate-limits `RequestLeaderboard`, writes with monotonic `OrderedDataStore:UpdateAsync` transforms that prevent regression (higher-is-better maximum / speedrun minimum), coalesces and spaces writes within Roblox server budgets, caches one-page global reads with failure backoff, redacts public `UserId`s, and never claims a global rank outside the fetched top-N. Unpublished places use an in-memory preview store instead of cloud OrderedDataStores.
+- `DataService` schema v3 persists `BestCrystalTimeMs` (personal best, 0 until a valid run, capped at 24 h) and migrates legacy saves with default `0`; the field is synced to clients and mirrored as a player attribute for future HUD/timer use.

@@ -1,11 +1,11 @@
 # Neon Relic Run: The Lost Dimensions — Development Status
 
-**Last Updated:** 2026-12-26  
+**Last Updated:** 2026-12-27  
 **Project Folder:** `C:\Users\msi\Desktop\NeonRelicRun`  
 **GitHub Backup:** `https://github.com/OishikBiswas123/Neon-Relic-Run.git`  
-**Place File:** `Place1.rbxl` (saved locally; `src/` mirrors all 27 Studio scripts byte-for-byte)  
-**Current Phase:** **Phase 3 — Progression & Core Systems (Recovered, Hardened & Pushed on `phase3-recovery`)**  
-**Branch State:** `phase3-recovery` pushed to `origin/phase3-recovery`; pull request into `main` open for review (**not merged**); `main` remains at the Phase 2 commit. **No Roblox publish performed.**
+**Place File:** `Place1.rbxl` (saved locally; `src/` mirrors all 29 Studio scripts byte-for-byte)  
+**Current Phase:** **Phase 4 — Stage 1: Leaderboard Foundation & Persistence (Complete on `phase4-stage1`; awaiting owner review)**  
+**Branch State:** `phase4-stage1` was created from `phase3-recovery`; PR #1 and `phase3-recovery` are unchanged and unmerged; `main` remains at the Phase 2 commit. **No Roblox publish performed. Stages 2–4 not started.**
 
 ---
 
@@ -69,21 +69,61 @@
 - **Desktop viewport `1452x850/810`:** full-size profile `290x82`, currency pills `496x36`, left rail `134x226`, dock `470x70`; modal `560x410`.
 - **DataService fallback save path:** in a local Studio server context, loaded the in-memory envelope session, called `SavePlayer` twice after changing data (both returned `true`), then stopped Play with clean `PlayerRemoving`/`BindToClose` handling and no warnings.
 
+### Phase 4 Stage 1: Leaderboard Foundation & Persistence
+- **Scope:** Stage 1 only (config, persistence/migration, progression hooks, validated read remote, local preview fallback, tests, Studio parity, docs). Stages 2–4 were not started.
+- **`LeaderboardConfig.luau` (new):** single source of truth for the four approved categories and exact stat sources/directions:
+  - `CrystalSpeedrun` — `BestCrystalTimeMs`, `Lower`, valid `1..86_400_000` ms, store `NRR_LB_CrystalSpeedrun_v1`
+  - `SentinelVictories` — `TotalDefeats`, `Higher`, valid `1..1_000_000_000_000`, store `NRR_LB_SentinelVictories_v1`
+  - `LifetimeRelicEnergy` — `LifetimeEnergy`, `Higher`, same bounds, store `NRR_LB_LifetimeRelicEnergy_v1`
+  - `LifetimeCrystalFragments` — `LifetimeFragments`, `Higher`, same bounds, store `NRR_LB_LifetimeCrystalFragments_v1`
+  - Traffic controls: top 25 reads, 60 s global cache/failure backoff, 0.75 s per-player request cooldown with 2/s `SecurityService` limit, 20 s periodic flush, 1 s deferred flush, 10 s minimum flush spacing, 4 writes max per flush, 512-entry pending queue cap, 5–120 s retry backoff, 8 s shutdown flush timeout. Automated ordered writes are capped at 24/min (vs. the 30 + 5 × players budget) and worst-case list reads at 4/min (vs. 5 + 2 × players).
+- **`DataService.luau` (schema v3):** added `BestCrystalTimeMs` default `0`, sanitized to whole milliseconds in `0..86_400_000` (24 h), reconciled into old saves (legacy saves migrate with PB `0`), synced in `SyncProgression`, and mirrored to the `BestCrystalTimeMs` player attribute.
+- **Lease/writability hardening in `DataService.luau`:** tracks the exact lease expiry granted by `UpdateAsync` in session metadata (cleared on lease release), and adds `DataService.IsWritable(player)` requiring a live player, an unblocked/non-leaving session, and an unexpired lease. Ranked submissions and live server rankings never trust read-only, blocked, leaving, or expired sessions.
+- **`LeaderboardService.luau` (new):** mirrors server-authoritative `DataService` stats into per-category `OrderedDataStore`s; clients never submit stats.
+  - Monotonic `UpdateAsync` transform keeps the maximum for higher-is-better boards and minimum for the speedrun board, so stale, duplicate, delayed, or concurrent cross-server updates cannot regress a record.
+  - Coalescing pending queue (strictly better values only), exponential backoff on failed writes, batched flushes with `MinFlushSpacingSeconds`, deferred retry scheduling, bounded shutdown flush in `BindToClose` (bypasses spacing within its timeout), queue-full protection, and flush-time `DataService.IsWritable` checks that discard queued entries if a session becomes read-only/blocked/expired or leaves before writing (`PlayerRemoving` also clears that player's pending entries and request cooldown).
+  - Global reads use one `GetSortedAsync` page (top 25), single-flight concurrent reads, 60 s cache, failure backoff, stale-cache fallback, malformed-row filtering, and bounded worker name resolution with cache/fallback (`Explorer #<last4>`). Public entries redact `UserId`; personal summary only reports global rank when checked against the fetched top-N (`GlobalChecked`), never a false rank beyond top-N or in server scope.
+  - Validated `RequestLeaderboard` remote (`categoryId`, `scope = "global" | "server"`), per-player cooldown + `SecurityService` rate limit, per-player cleanup on `PlayerRemoving`, and `LeaderboardData` response. Server scope computes live rankings from writable sessions only and returns no global claim.
+  - Unpublished local places (`GameId == 0`) use an in-memory preview store with the same validation/ordering, bypassing production write spacing; preview reads drain queued local updates immediately.
+- **`RemoteNames.luau`:** registered `RequestLeaderboard` and `LeaderboardData`.
+- **`Bootstrap.server.luau`:** initializes `LeaderboardService` after `DataService`; single `DataService.OnPlayerLoaded` backfill hook and single `CurrencyService.OnProgress` hook (achievements + leaderboard sync) avoid duplicate subscriptions. Multiple progress events from one action (e.g., Guardian victory rewards) are deduplicated/coalesced by the service.
+
+---
+
+### Phase 4 Stage 1 Verification Results (Local Unpublished Studio)
+- **Standalone Luau CLI tests (53/53 passed):**
+  - Preview mode: **22/22** — config/category sources, monotonic higher/lower transforms, backfill/dedup, coalescing, stale/duplicate rejection, invalidation, invalid values, batching, preview full-queue drain on read, sorting/ties/top-N, no false global rank, name sanitization/fallback/cache, cache reuse, server scope writable-only, read-only rejection, queued entry discard when session loses writability before flush, queue bound, deferred flush, invalid category/scope errors.
+  - Cloud/fake-DataStore mode: **12/12** — published store open failure, monotonic max/min against stale store values, duplicate event dedup, failed write backoff/retry, coalescing during an in-flight write, sorted/filtered/tie top-N, offline name fallback caching, single-flight concurrent reads, stale-cache fallback, error + failure backoff, unavailable store pending writes.
+  - Write spacing/shutdown: **3/3** — max writes per flush, 10 s spacing with deferred reschedule, paced batch drain, shutdown spacing bypass and drain.
+  - Remote handler: **8/8** — valid request delivery, malformed input rejection before rate limiting, per-player cooldown, independent players, cooldown expiry + SecurityService denial without consuming cooldown, server scope, cooldown cleanup on `PlayerRemoving`, and `PlayerRemoving` pending-update cleanup.
+  - `DataService`: **8/8** — legacy v2 save migration to v3 with PB `0` + attributes/sync, fractional/negative PB reconciliation, PB persistence through coalesced save path, foreign active lease read-only block, expired lease claim + PB save, save-time lease loss blocks future saves, leaving releases lease/flushes final PB, unknown player never writable.
+- **Compile check:** all **29/29** `src/**/*.luau` files compile with `luau-compile`; all **29/29** Studio script sources load via `loadstring` in Studio Edit mode — **0 errors**.
+- **Source parity:** saved `Place1.rbxl` (29 scripts) matches `src/` **29/29 exact bytes** (re-verified in Studio Edit mode after stopping Playtest).
+- **Live local Studio Playtest (unpublished `GameId == 0`, preview mode):**
+  - Startup logs: `[DataService] Local unpublished Studio place — using in-memory session storage...`, `[LeaderboardService] Local unpublished Studio place — leaderboard writes use in-memory preview data.`, `[NeonRelicRun] Server Phase 4 Stage 1 initialized cleanly.`, `[NeonRelicRun] Client Phase 3 initialized cleanly.` — zero runtime errors/warnings.
+  - `RequestProgressSync` / `SyncProgression` returned `DataVersion = 3`, `BestCrystalTimeMs = 0`, `LifetimeEnergy = 0`; PB attribute present.
+  - `RequestLeaderboard("LifetimeRelicEnergy", "global")` returned `Ok = true`, `Source = "preview"`, `Writable = true`, `GlobalChecked = true`, `InGlobalTop = false`, empty entries; malformed category request was ignored with no response.
+  - Collected two Relic Energy orbs through normal `CollectibleService` proximity (not direct currency calls): `RelicEnergy = 20`, `XP = 16`; global board showed self `Value = 20`, `Rank = 1`; after cooldown wait, server board showed `Source = "server"`, self `Rank = 1`; snapshot showed `LifetimeEnergy = 20`.
+  - Collected a Crystal Fragment: `DimensionFragments = 1`, `RelicEnergy = 45`; global boards returned self `LifetimeRelicEnergy = 45` rank 1 and `LifetimeCrystalFragments = 1` rank 1, confirming multi-category progression sync, preview write/read, and remote responses. An immediate follow-up request within 0.75 s was dropped by the cooldown as designed.
+
 ### Verification Limits / Follow-ups
 - **Cloud DataStore persistence** cannot be exercised in this unpublished local place (`GameId == 0`); local playtests use the in-memory envelope/lease fallback. The local fallback save path was exercised directly in Studio (`SavePlayer` true on repeated saves, clean `PlayerRemoving`/`BindToClose` shutdown with no warnings) and the cloud `GetAsync`/`UpdateAsync` wrappers compile cleanly. Publish only with explicit owner approval, then verify `GetAsync`/`UpdateAsync` across rejoin and server restart and test active-session lease conflicts.
 - **Physical mid-air Glide flight** could not be automated in Studio command context (VirtualInputManager `SendKeyEvent` requires RobloxScript capability). The client `InputAction` (`Glide`) was verified live with `KeyboardSpace`, `GamepadA`, and `TouchGlideButton` bound to `MainHUD.AbilityDock.GlideSlot`; HUD states and server attribute unlock were verified. Perform a manual Space/Gamepad A/mobile hold-glide flight check in the next live playtest.
 - **Real UTC midnight rollover** was not waited out in real time; `EnsureDaily` and the 30s rollover loop were verified by code inspection and compile/runtime startup; a debug-session rollover check was not possible because Studio command-bar `require` creates a fresh module context outside the running server session.
+- **Phase 4 Stage 1 cloud OrderedDataStore verification is pending explicit publish approval.** The local unpublished place uses the preview memory store, so real cross-server `UpdateAsync` races, production OrderedDataStore tie ordering/quotas, and `GetSortedAsync` behavior against live Roblox cloud data were not exercised. Standalone cloud-mode tests cover the wrapper logic with fake stores only.
+- **BestCrystalTimeMs has no gameplay writer yet:** Stage 1 only adds the persisted/synced/validated field and leaderboard category. The timed Crystal Kingdom run course, prompt-arms-start timing, invalid-run rules, and PB recording belong to Stage 2 and were not started.
+- **Preview leaderboard data is in-memory only:** unpublished Studio preview values reset when the server session/playtest ends.
 
 ---
 
-## Next Milestone: Phase 4 — Multiplayer & Social
-- Server & global `OrderedDataStore` leaderboards
-- Time-trial race mode & replayable personal bests
-- Group exploration & shared Guardian encounters
-- Optional party support
+## Next Milestone: Phase 4 — Multiplayer & Social (Stages 2–4 Not Started)
+- Stage 1 (complete on `phase4-stage1`, awaiting review): leaderboard config/persistence foundation, scope-aware reads, preview fallback, tests/docs.
+- Stage 2 (not started): Crystal Kingdom time-trial run course/scope, prompt-arms-start timing, invalid-run handling, PB recording, and `RECORDS` UI/nav (separate approval before starting).
+- Later stages (not started): group exploration & shared Guardian encounters, optional party support (`Player.PartyId` / `SocialService`).
+- Cloud publish + live `OrderedDataStore` verification (requires separate explicit publish approval).
 
-## Phase 3 Handoff State
-- `phase3-recovery` is pushed to GitHub (`origin/phase3-recovery`) and a pull request into `main` is open for review; **do not merge without owner approval**.
-- `main` still points at the Phase 2 commit; no branches were deleted and no force-push was used.
-- Tracked files contain only project docs, `Place1.rbxl`, and the 27 mirrored `src/` Luau files; no credentials, secrets, temporary files, or generated build artifacts are tracked.
-- **Not published to Roblox.** Remaining live checks: published-server cloud DataStore save/load and session-lease conflict test, manual keyboard/gamepad/touch mid-air Glide, and real UTC midnight rollover.
+## Phase 4 Stage 1 Handoff State
+- `phase4-stage1` was created from `phase3-recovery`; `phase3-recovery` and PR #1 are unchanged, unmerged, and untouched. `main` remains at the Phase 2 commit.
+- No publish, merge, branch deletion, or force-push was performed. No map/Workspace geometry was edited; `Place1.rbxl` changes are script sync only.
+- `src/` contains 29 mirrored Luau files matching `Place1.rbxl` 29/29 byte-for-byte; no credentials, temp tests, or generated artifacts are tracked in the repo.
+- **Not published to Roblox.** Remaining live checks: published-server cloud DataStore save/load and session-lease conflict test, live cloud OrderedDataStore behavior, manual keyboard/gamepad/touch mid-air Glide, real UTC midnight rollover, and Stage 2+ work.

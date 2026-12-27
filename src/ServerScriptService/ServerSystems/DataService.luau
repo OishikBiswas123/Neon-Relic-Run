@@ -18,7 +18,7 @@ local SecurityService = require(script.Parent.SecurityService)
 
 local DataService = {}
 
-local DATA_VERSION = 2
+local DATA_VERSION = 3
 local STORE_NAME = "NeonRelicRun_PlayerData_v1"
 local ENVELOPE_FORMAT = "NRR_Envelope_v1"
 local LEASE_DURATION_SECONDS = 180
@@ -26,6 +26,7 @@ local LEASE_CLAIM_ATTEMPTS = 6
 local LEASE_CLAIM_WAIT = 0.6
 local FINAL_SAVE_DELAYS = { 0, 1, 3 }
 local MAX_SAFE_INT = 1_000_000_000_000
+local MAX_CRYSTAL_TIME_MS = 86_400_000
 local MAX_LEVEL = 1000
 local MAX_OWNED_PETS = 1000
 local MAX_EQUIPPED_SLOTS = PetsConfig.MaxEquippedSlots or 3
@@ -55,6 +56,7 @@ export type PlayerData = {
 	LifetimeEnergy: number,
 	LifetimeFragments: number,
 	TotalDefeats: number,
+	BestCrystalTimeMs: number,
 	FoundSecret: number,
 	DailyDayKey: string,
 	DailyProgress: DailyProgress,
@@ -63,6 +65,7 @@ export type PlayerData = {
 type SessionMeta = {
 	SessionId: string,
 	SaveVersion: number,
+	LeaseExpiresAt: number,
 	Blocked: boolean,
 	Saving: boolean,
 	Dirty: boolean,
@@ -169,6 +172,7 @@ local function defaultData(): PlayerData
 		LifetimeEnergy = 0,
 		LifetimeFragments = 0,
 		TotalDefeats = 0,
+		BestCrystalTimeMs = 0,
 		FoundSecret = 0,
 		DailyDayKey = "",
 		DailyProgress = {
@@ -198,6 +202,9 @@ local function reconcile(raw: any): PlayerData
 	base.LifetimeEnergy = math.max(sanitizeInt(raw.LifetimeEnergy, 0, 0, MAX_SAFE_INT), base.RelicEnergy)
 	base.LifetimeFragments = math.max(sanitizeInt(raw.LifetimeFragments, 0, 0, MAX_SAFE_INT), base.DimensionFragments)
 	base.TotalDefeats = sanitizeInt(raw.TotalDefeats, 0, 0, MAX_SAFE_INT)
+	-- Personal best is 0 until a valid Crystal Kingdom run is recorded; never
+	-- negative and capped at 24 hours (the leaderboard's speedrun ceiling).
+	base.BestCrystalTimeMs = sanitizeInt(raw.BestCrystalTimeMs, 0, 0, MAX_CRYSTAL_TIME_MS)
 	base.FoundSecret = math.clamp(sanitizeInt(raw.FoundSecret, 0, 0, 1), 0, 1)
 
 	-- Upgrades: clamp known upgrade levels to config bounds.
@@ -415,8 +422,10 @@ end
 local function persistSnapshot(userId: number, meta: SessionMeta, snapshot: any, releaseLease: boolean): string
 	local key = getStoreKey(userId)
 	local conflict = false
+	local grantedExpiry = 0
 	local ok, result = updateStoredValue(key, function(current: any)
 		conflict = false
+		grantedExpiry = 0
 		if not isEnvelope(current) then
 			conflict = true
 			return nil
@@ -436,6 +445,8 @@ local function persistSnapshot(userId: number, meta: SessionMeta, snapshot: any,
 		if releaseLease then
 			nextOwner = ""
 			nextExpiry = 0
+		else
+			grantedExpiry = nextExpiry
 		end
 		return buildEnvelope(snapshot, nextOwner, nextExpiry, saveVersion + 1)
 	end)
@@ -447,6 +458,9 @@ local function persistSnapshot(userId: number, meta: SessionMeta, snapshot: any,
 	end
 	if typeof(result) == "table" and typeof(result.SaveVersion) == "number" then
 		meta.SaveVersion = math.max(0, math.floor(result.SaveVersion))
+		-- Mirror the exact expiry computed inside UpdateAsync rather than adding
+		-- network round-trip time to the local lease deadline.
+		meta.LeaseExpiresAt = if releaseLease then 0 else grantedExpiry
 		return "ok"
 	end
 	return "error"
@@ -490,6 +504,22 @@ function DataService.Get(player: Player): PlayerData?
 	return sessions[player.UserId]
 end
 
+-- A session may publish or save new records only while it still owns a live
+-- lease and has not been blocked by a save conflict or started leaving.
+function DataService.IsWritable(player: Player): boolean
+	if not player or not player.Parent then
+		return false
+	end
+	local meta = sessionMeta[player.UserId]
+	if not meta or meta.Blocked or meta.Leaving then
+		return false
+	end
+	if not sessions[player.UserId] then
+		return false
+	end
+	return meta.LeaseExpiresAt > os.time()
+end
+
 function DataService.PushAttributes(player: Player)
 	local d = sessions[player.UserId]
 	if not d then
@@ -503,6 +533,7 @@ function DataService.PushAttributes(player: Player)
 	player:SetAttribute("DimensionFragments", d.DimensionFragments)
 	player:SetAttribute("CompletedCrystalKingdom", d.CompletedCrystalKingdom)
 	player:SetAttribute("UnlockedLavaAbyss", d.UnlockedLavaAbyss)
+	player:SetAttribute("BestCrystalTimeMs", d.BestCrystalTimeMs)
 end
 
 function DataService.SyncClient(player: Player)
@@ -529,6 +560,7 @@ function DataService.SyncClient(player: Player)
 		LifetimeEnergy = d.LifetimeEnergy,
 		LifetimeFragments = d.LifetimeFragments,
 		TotalDefeats = d.TotalDefeats,
+		BestCrystalTimeMs = d.BestCrystalTimeMs,
 		FoundSecret = d.FoundSecret,
 		DailyDayKey = d.DailyDayKey,
 		DailyProgress = d.DailyProgress,
@@ -660,6 +692,7 @@ local function releaseAbandonedLease(userId: number, snapshot: any, sessionId: s
 	local tempMeta: SessionMeta = {
 		SessionId = sessionId,
 		SaveVersion = saveVersion,
+		LeaseExpiresAt = os.time() + LEASE_DURATION_SECONDS,
 		Blocked = false,
 		Saving = false,
 		Dirty = false,
@@ -703,6 +736,7 @@ local function loadPlayer(player: Player)
 	local status, envelope, err = acquireLease(key, sessionId)
 	local data: PlayerData
 	local saveVersion = 0
+	local leaseExpiresAt = 0
 	local blockedMessage: string? = nil
 	local removed = removedPlayers[userId] == player or not player.Parent
 
@@ -711,6 +745,7 @@ local function loadPlayer(player: Player)
 		if typeof(envelope.SaveVersion) == "number" then
 			saveVersion = math.max(0, math.floor(envelope.SaveVersion))
 		end
+		leaseExpiresAt = os.time() + LEASE_DURATION_SECONDS
 		if removed then
 			releaseAbandonedLease(userId, data, sessionId, saveVersion)
 			if loadingUsers[userId] == player then
@@ -750,6 +785,7 @@ local function loadPlayer(player: Player)
 	local meta: SessionMeta = {
 		SessionId = sessionId,
 		SaveVersion = saveVersion,
+		LeaseExpiresAt = leaseExpiresAt,
 		Blocked = blockedMessage ~= nil,
 		Saving = false,
 		Dirty = false,
