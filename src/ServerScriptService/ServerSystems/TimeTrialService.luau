@@ -126,6 +126,9 @@ local function pushTrialState(player: Player)
 	})
 end
 
+-- Forward declaration: defined later in this file after validateFinishCrossing.
+local handlePersonalBest
+
 local function cleanupRun(player: Player)
 	runs[player.UserId] = nil
 	detectors[player.UserId] = nil
@@ -137,6 +140,11 @@ end
 ==============================================================================]]
 
 local function armTrial(player: Player)
+	-- Rate limit applies to both ProximityPrompt and RemoteEvent paths.
+	if not SecurityService.Allow(player, "TimeTrialStart", 4) then
+		return
+	end
+
 	local run = getRun(player)
 	if run and run.state == "Running" then
 		return -- already running, ignore duplicate start
@@ -263,6 +271,36 @@ end
 	Checkpoint validation (3D passage)
 ==============================================================================]]
 
+-- Validate a forward plane crossing against a checkpoint's 3D bounds.
+-- Returns true if the player crossed the entry plane forward and the
+-- interpolated crossing point lies within horizontal and vertical bounds.
+local function validateCheckpointPlaneCrossing(prevPos: Vector3, currPos: Vector3, cp: { Order: number, Center: Vector3 }): boolean
+	local entryPlanePoint = cp.Center + COURSE_FORWARD * CHECKPOINT_ENTRY_DEPTH
+	local prevSD = signedDistance(prevPos, entryPlanePoint, COURSE_FORWARD)
+	local currSD = signedDistance(currPos, entryPlanePoint, COURSE_FORWARD)
+
+	-- Must cross entry plane in forward direction
+	if not (prevSD < 0 and currSD >= 0) then
+		return false
+	end
+
+	-- Interpolate crossing point
+	local t = prevSD / (prevSD - currSD)
+	local crossingPoint = prevPos + (currPos - prevPos) * t
+
+	-- Validate 3D bounds at crossing point (horizontal + vertical)
+	local offsetRight = (crossingPoint - cp.Center):Dot(COURSE_RIGHT)
+	local offsetUp = crossingPoint.Y - cp.Center.Y
+	if math.abs(offsetRight) > CHECKPOINT_HALF_WIDTH then
+		return false
+	end
+	if math.abs(offsetUp) > CHECKPOINT_HALF_HEIGHT then
+		return false
+	end
+
+	return true
+end
+
 local function validateCheckpointCrossing(player: Player, prevPos: Vector3, currPos: Vector3)
 	local run = getRun(player)
 	if not run or run.state ~= "Running" then
@@ -275,50 +313,31 @@ local function validateCheckpointCrossing(player: Player, prevPos: Vector3, curr
 	end
 
 	local cp = CHECKPOINTS[cpIndex]
-	local entryPlanePoint = cp.Center + COURSE_FORWARD * CHECKPOINT_ENTRY_DEPTH
 
-	local prevSD = signedDistance(prevPos, entryPlanePoint, COURSE_FORWARD)
-	local currSD = signedDistance(currPos, entryPlanePoint, COURSE_FORWARD)
+	-- Expected checkpoint crossing with full bounds validation
+	if validateCheckpointPlaneCrossing(prevPos, currPos, cp) then
+		-- Valid checkpoint completion
+		run.nextCheckpointIndex = cpIndex + 1
 
-	-- Must cross entry plane in forward direction
-	if not (prevSD < 0 and currSD >= 0) then
-		-- Check if player entered a later checkpoint out of order (skip detection)
-		for i = cpIndex + 1, #CHECKPOINTS do
-			local laterCp = CHECKPOINTS[i]
-			local laterEntryPoint = laterCp.Center + COURSE_FORWARD * CHECKPOINT_ENTRY_DEPTH
-			local laterPrevSD = signedDistance(prevPos, laterEntryPoint, COURSE_FORWARD)
-			local laterCurrSD = signedDistance(currPos, laterEntryPoint, COURSE_FORWARD)
-			if laterPrevSD < 0 and laterCurrSD >= 0 then
-				cancelRun(player, "Checkpoint missed — complete checkpoints in order.")
-				return
-			end
+		local detector = detectors[player.UserId]
+		if detector then
+			detector.crossed = true
 		end
+
+		pushTrialState(player)
 		return
 	end
 
-	-- Interpolate crossing point
-	local t = prevSD / (prevSD - currSD)
-	local crossingPoint = prevPos + (currPos - prevPos) * t
-
-	-- Validate 3D bounds at crossing point (horizontal + vertical)
-	local offsetRight = (crossingPoint - cp.Center):Dot(COURSE_RIGHT)
-	local offsetUp = crossingPoint.Y - cp.Center.Y
-	if math.abs(offsetRight) > CHECKPOINT_HALF_WIDTH then
-		return
+	-- Check if player skipped a later checkpoint out of order.
+	-- Crossing a later checkpoint's plane outside its valid bounds must NOT
+	-- trigger a skip cancellation. Crossing inside bounds out of order does.
+	for i = cpIndex + 1, #CHECKPOINTS do
+		local laterCp = CHECKPOINTS[i]
+		if validateCheckpointPlaneCrossing(prevPos, currPos, laterCp) then
+			cancelRun(player, "Checkpoint missed — complete checkpoints in order.")
+			return
+		end
 	end
-	if math.abs(offsetUp) > CHECKPOINT_HALF_HEIGHT then
-		return
-	end
-
-	-- Valid checkpoint completion
-	run.nextCheckpointIndex = cpIndex + 1
-
-	local detector = detectors[player.UserId]
-	if detector then
-		detector.crossed = true
-	end
-
-	pushTrialState(player)
 end
 
 --[[==========================================================================
@@ -395,7 +414,7 @@ end
 -- On any non-ok result, we rollback the in-memory PB so autosave cannot
 -- persist an unverified candidate. Leaderboard submission happens only after
 -- a confirmed successful save.
-local function handlePersonalBest(player: Player, elapsedMs: number)
+handlePersonalBest = function(player: Player, elapsedMs: number)
 	local d = DataService.Get(player)
 	if not d then
 		return
@@ -675,9 +694,6 @@ function TimeTrialService.Init(remotes)
 
 	-- Remote: client requests to arm/start a trial
 	requestStartRemote.OnServerEvent:Connect(function(player)
-		if not SecurityService.Allow(player, "TimeTrialStart", 4) then
-			return
-		end
 		armTrial(player)
 	end)
 

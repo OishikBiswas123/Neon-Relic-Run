@@ -39,6 +39,10 @@ local elapsedStartTime: number? = nil
 local lastCheckpointIndex: number = 1
 local lastRunMs: number? = nil
 
+-- Panel generation counter to discard stale leaderboard responses
+-- when the Records panel is reopened while an earlier request is pending.
+local panelGeneration = 0
+
 --[[==========================================================================
 	UI helpers
 ==============================================================================]]
@@ -456,16 +460,27 @@ function TimeTrialController.ShowRecordsPanel(show: boolean)
 	end
 	recordsPanel.Visible = true
 
-	-- Fetch leaderboard data via existing remote
+	-- Bump the generation so any earlier pending request's stale response
+	-- cannot overwrite this panel's contents.
+	panelGeneration += 1
+	local myGeneration = panelGeneration
+
+	-- Show loading state immediately.
+	updateRecordsUI(nil, nil, nil)
+
+	-- Fetch leaderboard data via existing remote.
+	-- Connect the listener BEFORE sending the request so a fast server
+	-- response cannot be missed.
 	local requestLeaderboard = remotesRef:FindFirstChild("RequestLeaderboard") :: RemoteEvent?
 	local leaderboardData = remotesRef:FindFirstChild("LeaderboardData") :: RemoteEvent?
 	if requestLeaderboard and leaderboardData then
-		-- Show loading state
-		updateRecordsUI(nil, nil, nil)
-		requestLeaderboard:FireServer("CrystalSpeedrun", "global")
-
 		local connection
 		connection = leaderboardData.OnClientEvent:Connect(function(payload: any)
+			-- Discard stale responses from older panel openings.
+			if myGeneration ~= panelGeneration then
+				connection:Disconnect()
+				return
+			end
 			if not payload or not payload.Ok then
 				updateRecordsUI(nil, nil, {})
 				connection:Disconnect()
@@ -488,6 +503,9 @@ function TimeTrialController.ShowRecordsPanel(show: boolean)
 				connection:Disconnect()
 			end
 		end)
+
+		-- Send request only after the listener is connected.
+		requestLeaderboard:FireServer("CrystalSpeedrun", "global")
 	else
 		updateRecordsUI(nil, nil, {})
 	end
