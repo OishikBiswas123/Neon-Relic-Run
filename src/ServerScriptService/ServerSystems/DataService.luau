@@ -118,6 +118,7 @@ local pendingSaves = 0
 local syncRemote: RemoteEvent? = nil
 local notifyRemote: RemoteEvent? = nil
 local onLoadedCallbacks: { (Player, PlayerData) -> () } = {}
+local onFinalizedCallbacks: { (number, string) -> () } = {}
 
 local function getStoreKey(userId: number): string
 	return "NRR_Player_" .. tostring(userId)
@@ -147,6 +148,30 @@ local function sanitizeInt(value: any, default: number, min: number, max: number
 		return default
 	end
 	return math.clamp(math.floor(value), min, max)
+end
+
+local function isValidLeaseExpiry(value: any): boolean
+	if typeof(value) ~= "number" then
+		return false
+	end
+	if value ~= value or value <= 0 or value == math.huge or value == -math.huge then
+		return false
+	end
+	return true
+end
+
+local function notifyPlayerFinalized(userId: number, status: string)
+	for _, cb in ipairs(onFinalizedCallbacks) do
+		local ok, err = pcall(cb, userId, status)
+		if not ok then
+			warn(
+				"[DataService] OnPlayerFinalized callback failed for user "
+					.. tostring(userId)
+					.. ": "
+					.. tostring(err)
+			)
+		end
+	end
 end
 
 local function defaultData(): PlayerData
@@ -422,10 +447,8 @@ end
 local function persistSnapshot(userId: number, meta: SessionMeta, snapshot: any, releaseLease: boolean): string
 	local key = getStoreKey(userId)
 	local conflict = false
-	local grantedExpiry = 0
 	local ok, result = updateStoredValue(key, function(current: any)
 		conflict = false
-		grantedExpiry = 0
 		if not isEnvelope(current) then
 			conflict = true
 			return nil
@@ -445,8 +468,6 @@ local function persistSnapshot(userId: number, meta: SessionMeta, snapshot: any,
 		if releaseLease then
 			nextOwner = ""
 			nextExpiry = 0
-		else
-			grantedExpiry = nextExpiry
 		end
 		return buildEnvelope(snapshot, nextOwner, nextExpiry, saveVersion + 1)
 	end)
@@ -458,9 +479,16 @@ local function persistSnapshot(userId: number, meta: SessionMeta, snapshot: any,
 	end
 	if typeof(result) == "table" and typeof(result.SaveVersion) == "number" then
 		meta.SaveVersion = math.max(0, math.floor(result.SaveVersion))
-		-- Mirror the exact expiry computed inside UpdateAsync rather than adding
-		-- network round-trip time to the local lease deadline.
-		meta.LeaseExpiresAt = if releaseLease then 0 else grantedExpiry
+		-- Mirror the exact expiry returned by UpdateAsync rather than adding
+		-- network round-trip time to the local lease deadline. A malformed
+		-- expiry is never replaced with an artificially extended deadline.
+		if releaseLease then
+			meta.LeaseExpiresAt = 0
+		elseif isValidLeaseExpiry(result.LeaseExpiresAt) then
+			meta.LeaseExpiresAt = result.LeaseExpiresAt :: number
+		else
+			meta.LeaseExpiresAt = 0
+		end
 		return "ok"
 	end
 	return "error"
@@ -498,6 +526,13 @@ function DataService.OnPlayerLoaded(cb: (Player, PlayerData) -> ())
 			task.spawn(cb, player, d)
 		end
 	end
+end
+
+-- Notifies listeners after DataService finishes (or abandons) a player's
+-- final save, including shutdown saves. Status is "ok", "error", "conflict",
+-- "blocked", or "replaced". Listeners must not rely on the Player object.
+function DataService.OnPlayerFinalized(cb: (number, string) -> ())
+	table.insert(onFinalizedCallbacks, cb)
 end
 
 function DataService.Get(player: Player): PlayerData?
@@ -686,6 +721,7 @@ local function finalizeUserSession(userId: number, data: PlayerData, meta: Sessi
 	if sessionMeta[userId] == meta then
 		sessionMeta[userId] = nil
 	end
+	notifyPlayerFinalized(userId, finalStatus)
 end
 
 local function releaseAbandonedLease(userId: number, snapshot: any, sessionId: string, saveVersion: number)
@@ -740,12 +776,14 @@ local function loadPlayer(player: Player)
 	local blockedMessage: string? = nil
 	local removed = removedPlayers[userId] == player or not player.Parent
 
-	if status == "ok" and typeof(envelope) == "table" then
+	if status == "ok" and typeof(envelope) == "table" and isValidLeaseExpiry(envelope.LeaseExpiresAt) then
 		data = reconcile(envelope.Data)
 		if typeof(envelope.SaveVersion) == "number" then
 			saveVersion = math.max(0, math.floor(envelope.SaveVersion))
 		end
-		leaseExpiresAt = os.time() + LEASE_DURATION_SECONDS
+		-- Use the exact deadline computed inside UpdateAsync; adding network
+		-- round-trip time here would make the local lease outlive the cloud lease.
+		leaseExpiresAt = envelope.LeaseExpiresAt :: number
 		if removed then
 			releaseAbandonedLease(userId, data, sessionId, saveVersion)
 			if loadingUsers[userId] == player then
@@ -757,8 +795,12 @@ local function loadPlayer(player: Player)
 			return
 		end
 	else
-		-- Lease could not be claimed: load a read-only snapshot and block saves so
-		-- this session can never overwrite another live session or newer cloud data.
+		if status == "ok" then
+			status = "error"
+			err = "acquired lease envelope had an invalid LeaseExpiresAt"
+		end
+		-- Lease could not be validated: load a read-only snapshot and block saves
+		-- so this session can never overwrite another live session or newer data.
 		local readOk, loaded = readStoredValue(key)
 		local rawData: any = nil
 		if readOk then
@@ -873,6 +915,7 @@ function DataService.Init(remotes: Folder)
 			if sessionMeta[userId] == meta then
 				sessionMeta[userId] = nil
 			end
+			notifyPlayerFinalized(userId, "blocked")
 			return
 		end
 		pendingSaves += 1
@@ -887,15 +930,20 @@ function DataService.Init(remotes: Folder)
 			local userId = player.UserId
 			local data = sessions[userId]
 			local meta = sessionMeta[userId]
-			if data and meta and not meta.Blocked and not meta.Leaving then
-				pendingSaves += 1
-				task.spawn(function()
-					local status = saveFinalSnapshot(userId, data, meta)
-					if status ~= "ok" and status ~= "blocked" then
-						warn("[DataService] Shutdown save did not complete for user " .. tostring(userId) .. " (" .. tostring(status) .. ").")
-					end
-					pendingSaves -= 1
-				end)
+			if data and meta then
+				if meta.Blocked then
+					notifyPlayerFinalized(userId, "blocked")
+				elseif not meta.Leaving then
+					pendingSaves += 1
+					task.spawn(function()
+						local status = saveFinalSnapshot(userId, data, meta)
+						if status ~= "ok" and status ~= "blocked" then
+							warn("[DataService] Shutdown save did not complete for user " .. tostring(userId) .. " (" .. tostring(status) .. ").")
+						end
+						notifyPlayerFinalized(userId, status)
+						pendingSaves -= 1
+					end)
+				end
 			end
 		end
 		local start = os.clock()
@@ -918,6 +966,24 @@ function DataService.Init(remotes: Folder)
 			end
 		end
 	end)
+end
+
+-- Test-only snapshot of session metadata (leased deadline, lease block state).
+function DataService._GetSessionMetaForTests(player: Player): any
+	local meta = sessionMeta[player.UserId]
+	if not meta then
+		return nil
+	end
+	return {
+		SessionId = meta.SessionId,
+		SaveVersion = meta.SaveVersion,
+		LeaseExpiresAt = meta.LeaseExpiresAt,
+		Blocked = meta.Blocked,
+		Saving = meta.Saving,
+		Dirty = meta.Dirty,
+		Leaving = meta.Leaving,
+		LastSaveOk = meta.LastSaveOk,
+	}
 end
 
 return DataService

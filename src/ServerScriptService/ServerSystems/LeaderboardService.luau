@@ -56,11 +56,17 @@ type GlobalFetchResult = {
 	Warning: string?,
 }
 
+type PendingAuthorization = "Live" | "AwaitingFinalSave" | "Finalized"
+
 type PendingEntry = {
 	Value: number,
 	UpdatedAt: number,
 	Attempts: number,
 	NextAttemptAt: number,
+	Authorization: PendingAuthorization,
+	-- Best value from an earlier successful DataService final save, if a newer
+	-- live value coalesced into this slot during a later session.
+	DurableValue: number?,
 }
 
 type NameCacheEntry = {
@@ -726,14 +732,74 @@ end
 local flushPending: (ignoreSpacing: boolean?) -> number
 local ensureDeferredFlush: () -> ()
 
-local function dropPendingForUser(userId: number)
+local function removePendingEntry(categoryId: string, userId: number, entry: PendingEntry)
+	local pendingForCategory = pending[categoryId]
+	if pendingForCategory[userId] == entry then
+		pendingForCategory[userId] = nil
+		pendingCount -= 1
+	end
+end
+
+local function markPendingAwaitingFinalSave(userId: number)
 	for _, rawCategory in ipairs(Config.Categories) do
 		local category: Category = rawCategory
-		local pendingForCategory = pending[category.Id]
-		if pendingForCategory[userId] ~= nil then
-			pendingForCategory[userId] = nil
-			pendingCount -= 1
+		local entry = pending[category.Id][userId]
+		if entry and entry.Authorization == "Live" then
+			entry.Authorization = "AwaitingFinalSave"
 		end
+	end
+end
+
+local function markAllLivePendingAwaitingFinalSave()
+	for _, rawCategory in ipairs(Config.Categories) do
+		local category: Category = rawCategory
+		for _, entry in pairs(pending[category.Id]) do
+			if entry.Authorization == "Live" then
+				entry.Authorization = "AwaitingFinalSave"
+			end
+		end
+	end
+end
+
+local function handlePlayerFinalized(userId: number, status: string)
+	local hasFlushablePending = false
+	for _, rawCategory in ipairs(Config.Categories) do
+		local category: Category = rawCategory
+		local entry = pending[category.Id][userId]
+		if entry then
+			if status == "ok" then
+				-- DataService confirmed this session's progression is durable.
+				-- The queued value may now be flushed without a Player object.
+				entry.Authorization = "Finalized"
+				entry.DurableValue = entry.Value
+				hasFlushablePending = true
+			elseif entry.Authorization == "Finalized" then
+				-- An earlier final save already made this pending value durable;
+				-- do not let a later blocked/failed session discard it.
+				hasFlushablePending = true
+			else
+				-- The final save did not complete, so this value must not be
+				-- published as permanently saved leaderboard progress. If a
+				-- prior finalized value was coalesced into this slot, fall back
+				-- to that durable floor instead.
+				local durable = entry.DurableValue
+				local confirmedValue = confirmed[category.Id][userId]
+				if
+					durable ~= nil
+					and normalizeValue(category, durable) ~= nil
+					and (confirmedValue == nil or isBetter(category, durable, confirmedValue))
+				then
+					entry.Value = durable
+					entry.Authorization = "Finalized"
+					hasFlushablePending = true
+				else
+					removePendingEntry(category.Id, userId, entry)
+				end
+			end
+		end
+	end
+	if hasFlushablePending then
+		ensureDeferredFlush()
 	end
 end
 
@@ -761,6 +827,13 @@ local function submitValue(categoryId: string, userId: number, rawValue: any): b
 	local existing = pendingForCategory[userId]
 	if existing then
 		if isBetter(category, value, existing.Value) then
+			if existing.Authorization == "Finalized" then
+				existing.DurableValue = existing.Value
+			end
+			-- This newer value belongs to the currently writable session. It
+			-- must either flush while that session is live or pass its final
+			-- save before it can be flushed after the player leaves.
+			existing.Authorization = "Live"
 			existing.Value = value
 			existing.UpdatedAt = os.clock()
 			existing.Attempts = 0
@@ -784,6 +857,8 @@ local function submitValue(categoryId: string, userId: number, rawValue: any): b
 		UpdatedAt = os.clock(),
 		Attempts = 0,
 		NextAttemptAt = 0,
+		Authorization = "Live",
+		DurableValue = nil,
 	}
 	pendingCount += 1
 	ensureDeferredFlush()
@@ -843,7 +918,7 @@ flushPending = function(ignoreSpacing: boolean?): number
 	end
 
 	flushRunning = true
-	lastFlushAttemptAt = now
+	local attemptedWrite = false
 	local limit = math.min(#due, settings.MaxWritesPerFlush)
 	for index = 1, limit do
 		local item = due[index]
@@ -852,49 +927,73 @@ flushPending = function(ignoreSpacing: boolean?): number
 		local entry = item.Entry
 		local pendingForCategory = pending[category.Id]
 
-		local player = Players:GetPlayerByUserId(userId) :: Player?
-		if not player or not DataService.IsWritable(player) then
-			-- The session lost writability (left, blocked, or lease expired)
-			-- after queueing. Never publish stats that are no longer backed by
-			-- a writable session; a later load will re-backfill saved data.
-			if pendingForCategory[userId] == entry then
-				pendingForCategory[userId] = nil
-				pendingCount -= 1
-			end
-		elseif pendingForCategory[userId] == entry then
-			local attemptedValue = entry.Value
-			-- May yield. A newer value can be coalesced into this entry while
-			-- the write is in flight, so re-check it afterwards.
-			local ok, persistedValue, err = backingUpdate(category, userId, attemptedValue)
-			if pendingForCategory[userId] == entry then
-				if ok and persistedValue ~= nil then
-					local finalValue = normalizeValue(category, persistedValue) or attemptedValue
-					confirmed[category.Id][userId] = finalValue
-					if entry.Value == attemptedValue then
-						pendingForCategory[userId] = nil
-						pendingCount -= 1
-					elseif not isBetter(category, entry.Value, finalValue) then
-						-- The store already holds a value at least as good as the
-						-- newer coalesced entry (for example from another server).
-						pendingForCategory[userId] = nil
-						pendingCount -= 1
-					else
-						entry.Attempts = 0
-						entry.NextAttemptAt = 0
-					end
+		if pendingForCategory[userId] ~= entry then
+			-- Entry was already dropped or finalized by a lifecycle event.
+		elseif entry.Authorization == "AwaitingFinalSave" then
+			-- Keep the already-authorized value queued, but do not write it
+			-- until DataService reports whether this session's final save
+			-- succeeded.
+		else
+			local canWrite = entry.Authorization == "Finalized"
+			local discard = false
+			if not canWrite then
+				-- "Live": only a currently writable session may publish a value
+				-- that has not yet passed a final save.
+				local player = Players:GetPlayerByUserId(userId) :: Player?
+				if player and DataService.IsWritable(player) then
+					canWrite = true
+				elseif player then
+					-- Session became read-only/blocked/expired before the flush;
+					-- never publish its unsaved mutations.
+					discard = true
 				else
-					entry.Attempts += 1
-					entry.NextAttemptAt = os.clock() + computeBackoffSeconds(entry.Attempts)
-					warn(
-						"[LeaderboardService] Queued write failed for "
-							.. category.Id
-							.. "/"
-							.. tostring(userId)
-							.. " (attempt "
-							.. tostring(entry.Attempts)
-							.. "): "
-							.. tostring(err)
-					)
+					-- Player object is gone but finalization hasn't been observed
+					-- yet. Hold the entry; DataService.OnPlayerFinalized resolves it.
+					entry.Authorization = "AwaitingFinalSave"
+				end
+			end
+
+			if discard then
+				removePendingEntry(category.Id, userId, entry)
+			elseif canWrite then
+				if not attemptedWrite then
+					lastFlushAttemptAt = now
+					attemptedWrite = true
+				end
+				local attemptedValue = entry.Value
+				-- May yield. A newer value can be coalesced into this entry while
+				-- the write is in flight, so re-check it afterwards.
+				local ok, persistedValue, err = backingUpdate(category, userId, attemptedValue)
+				if pendingForCategory[userId] == entry then
+					if ok and persistedValue ~= nil then
+						local finalValue = normalizeValue(category, persistedValue) or attemptedValue
+						confirmed[category.Id][userId] = finalValue
+						if entry.Value == attemptedValue then
+							pendingForCategory[userId] = nil
+							pendingCount -= 1
+						elseif not isBetter(category, entry.Value, finalValue) then
+							-- The store already holds a value at least as good as the
+							-- newer coalesced entry (for example from another server).
+							pendingForCategory[userId] = nil
+							pendingCount -= 1
+						else
+							entry.Attempts = 0
+							entry.NextAttemptAt = 0
+						end
+					else
+						entry.Attempts += 1
+						entry.NextAttemptAt = os.clock() + computeBackoffSeconds(entry.Attempts)
+						warn(
+							"[LeaderboardService] Queued write failed for "
+								.. category.Id
+								.. "/"
+								.. tostring(userId)
+								.. " (attempt "
+								.. tostring(entry.Attempts)
+								.. "): "
+								.. tostring(err)
+						)
+					end
 				end
 			end
 		end
@@ -1092,6 +1191,13 @@ function LeaderboardService.Init(remotes: Folder?, options: { [string]: any }?)
 	end
 	initialized = true
 
+	-- DataService remains the sole player-data authority: already-validated
+	-- pending submissions are released for post-removal flushing only when the
+	-- departing session's final save succeeds, and are discarded on failure.
+	DataService.OnPlayerFinalized(function(userId: number, status: string)
+		handlePlayerFinalized(userId, status)
+	end)
+
 	if remotes then
 		local requestRemote = remotes:WaitForChild("RequestLeaderboard") :: RemoteEvent
 		local dataRemote = remotes:WaitForChild("LeaderboardData") :: RemoteEvent
@@ -1128,7 +1234,9 @@ function LeaderboardService.Init(remotes: Folder?, options: { [string]: any }?)
 
 	Players.PlayerRemoving:Connect(function(player: Player)
 		lastRequestAt[player.UserId] = nil
-		dropPendingForUser(player.UserId)
+		-- Retain already-validated pending values for this session. They wait
+		-- for DataService's final save outcome before flushing without a Player.
+		markPendingAwaitingFinalSave(player.UserId)
 	end)
 
 	task.spawn(function()
@@ -1141,6 +1249,11 @@ function LeaderboardService.Init(remotes: Folder?, options: { [string]: any }?)
 	end)
 
 	game:BindToClose(function()
+		-- Active sessions' pending values must pass DataService's shutdown final
+		-- save before being flushed. DataService.OnPlayerFinalized marks them
+		-- Finalized on success or drops them on failure; already-finalized
+		-- entries from earlier final saves remain eligible.
+		markAllLivePendingAwaitingFinalSave()
 		local deadline = os.clock() + settings.ShutdownFlushTimeoutSeconds
 		while pendingCount > 0 and os.clock() < deadline do
 			if flushRunning then
