@@ -740,7 +740,7 @@ function TimeTrialService.Init(remotes)
 			local dim = player:GetAttribute("CurrentDimension")
 			if dim ~= "CrystalKingdom" then
 				local run = getRun(player)
-				if run and run.state == "Running" then
+				if run and (run.state == "Running" or run.state == "Armed") then
 					cancelRun(player, "Trial cancelled — left Crystal Kingdom.")
 				end
 			end
