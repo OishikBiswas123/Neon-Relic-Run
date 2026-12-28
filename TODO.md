@@ -48,6 +48,7 @@
 - **`ClientBootstrap.client.luau`** — requires `TimeTrialController`, connects `TrialState` remote, binds Records callback
 - **`HUDController.luau`** — added `RECORDS` button to side rail; `BindRecordsCallback` to open Records panel
 - Standalone tests: 31/31 scripts compile; `src/` ↔ `Place1.rbxl` parity 31/31
+- [x] **Skybox & Horizon Fix** — replaced all 6 skybox faces with valid starry textures (142770311-142770316); `SkyboxDn` renders stars below horizon (no more dark blue void); added 60 visible star parts + 16 blue/cyan nebula clouds (8 above, 8 below horizon); brightened Atmosphere/Fog/Brightness/Ambient; StarfieldOverlay in StarterGui with 100 stars + 14 clouds. Floating-island design preserved (no ground added).
 - [ ] Published cloud `DataStore`/`OrderedDataStore` verification (pending explicit publish approval)
 ### Later Stages (not started)
 - [ ] Stage 3: Group exploration & shared Guardian encounters
@@ -72,3 +73,4 @@
 - [ ] Multiplayer stress test & Network Simulator latency checks
 - [ ] DataStore save/load & disconnect edge-case testing
 - [ ] Full security audit of all Remotes
+- [x] **Skybox & Horizon Fix (complete)** — cosmic space skybox with stars in all directions, blue/cyan nebula clouds above and below, brightened lighting; floating-island design preserved

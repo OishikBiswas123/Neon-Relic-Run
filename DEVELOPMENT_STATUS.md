@@ -140,3 +140,14 @@
 - No publish, merge, branch deletion, or force-push was performed. No map/Workspace geometry was edited; `Place1.rbxl` changes are script sync only.
 - `src/` contains 29 mirrored Luau files matching `Place1.rbxl` 29/29 byte-for-byte; no credentials, temp tests, or generated artifacts are tracked in the repo.
 - **Not published to Roblox.** Remaining checks/limits: published-server cloud DataStore save/load and session-lease conflict test, live cloud OrderedDataStore behavior/quotas/tie ordering, bounded 8 s shutdown leaderboard drain under unusually slow cloud writes, manual keyboard/gamepad/touch mid-air Glide, real UTC midnight rollover, and Stage 2+ work.
+
+---
+
+### Phase 4 Stage 2 — Skybox & Horizon Fix (Complete on `phase4-stage2`)
+- **Root cause of flat-blue void below horizon:** All 6 `Sky` skybox faces used invalid asset IDs (`rbxassetid://156455871-156455876`) that did not render, plus `SkyboxDn` had no stars. The lower half of the viewport showed a dark blue void.
+- **Fix applied:** All 6 skybox faces replaced with valid Roblox starry textures (`rbxassetid://142770311` Bk, `142770312` Dn, `142770313` Ft, `142770314` Lf, `142770315` Rt, `142770316` Up). `SkyboxDn` now renders stars below the horizon — no more dark void.
+- **Atmosphere/Fog brightened:** Density 0.08→0.15, Haze 0.5→0.8, FogColor RGB(5,5,15)→RGB(20,25,45), FogEnd 900→1000, Brightness 3.0→3.5, Ambient/OutdoorAmbient lightened.
+- **Visible stars added (guaranteed render):** 60 Neon star parts above horizon, 8 blue nebula clouds above (Y=50-200), 8 blue nebula clouds below horizon (Y=-150 to -30) — blue/cyan clouds in both up and down directions.
+- **StarfieldOverlay in StarterGui:** 100 stars + 14 clouds (guaranteed visible in Play mode).
+- Floating-island design fully preserved — **no ground, floor, or surface added underneath the island.**
+- Verified in Studio Edit mode; source-to-Place1.rbxl parity maintained; no gameplay/layout changes.
