@@ -20,6 +20,8 @@ local RemoteNames = {
 	OpenStationModal = "OpenStationModal",
 	RequestLeaderboard = "RequestLeaderboard",
 	LeaderboardData = "LeaderboardData",
+	RequestStartTrial = "RequestStartTrial",
+	TrialState = "TrialState",
 }
 
 return table.freeze(RemoteNames)

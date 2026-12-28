@@ -1,4 +1,4 @@
---!strict
+﻿--!strict
 -- Bootstrap.server.luau
 -- Single server entry point for NEON RELIC RUN: THE LOST DIMENSIONS.
 
@@ -26,6 +26,7 @@ end
 local SecurityService = require(ServerSystems.SecurityService)
 local DataService = require(ServerSystems.DataService)
 local LeaderboardService = require(ServerSystems.LeaderboardService)
+local TimeTrialService = require(ServerSystems.TimeTrialService)
 local PetService = require(ServerSystems.PetService)
 local CurrencyService = require(ServerSystems.CurrencyService)
 local MissionService = require(ServerSystems.MissionService)
@@ -41,6 +42,7 @@ local PortalService = require(ServerSystems.PortalService)
 SecurityService.Init()
 DataService.Init(remotes)
 LeaderboardService.Init(remotes)
+TimeTrialService.Init(remotes)
 CurrencyService.Init(remotes)
 MissionService.Init(remotes)
 PetService.Init(remotes)
@@ -66,3 +68,4 @@ PetService.OnPetAdopted(function(player)
 end)
 
 print("[NeonRelicRun] Server Phase 4 Stage 1 initialized cleanly.")
+

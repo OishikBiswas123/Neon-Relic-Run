@@ -1,0 +1,524 @@
+﻿--!strict
+-- TimeTrialController.luau
+-- Client-side time-trial experience for Crystal Kingdom.
+-- Handles trial state UI, timer display, checkpoint progress,
+-- completion/cancellation feedback, and Records panel integration.
+-- All timing and validation remains server-authoritative.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+
+local Theme = require(ReplicatedStorage.Configurations.ThemeConfig)
+local GameConfig = require(ReplicatedStorage.Configurations.GameConfig)
+
+local TimeTrialController = {}
+
+local localPlayer = Players.LocalPlayer
+local remotesRef: any = nil
+local hudRef: any = nil
+
+local requestStartRemote: RemoteEvent? = nil
+local trialStateRemote: RemoteEvent? = nil
+
+-- UI elements (created lazily)
+local trialHud: Frame? = nil
+local trialTimerLabel: TextLabel? = nil
+local trialStatusLabel: TextLabel? = nil
+local trialCheckpointLabels: { TextLabel } = {}
+local trialStartButton: TextButton? = nil
+
+local recordsPanel: Frame? = nil
+local recordsPBLabel: TextLabel? = nil
+local recordsLastLabel: TextLabel? = nil
+local recordsLeaderboardFrame: Frame? = nil
+
+local currentState: string = "Idle"
+local elapsedStartTime: number? = nil
+local lastCheckpointIndex: number = 1
+
+--[[==========================================================================
+	UI helpers
+==============================================================================]]
+
+local function makeCorner(parent: Instance, radius: UDim)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = radius
+	c.Parent = parent
+	return c
+end
+
+local function makeStroke(parent: Instance, color: Color3, thickness: number?, transparency: number?)
+	local s = Instance.new("UIStroke")
+	s.Color = color
+	s.Thickness = thickness or 1.5
+	s.Transparency = transparency or 0.2
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	s.Parent = parent
+	return s
+end
+
+local function formatTime(ms: number?): string
+	if not ms then
+		return "--:--.--"
+	end
+	local totalSeconds = ms / 1000
+	local minutes = math.floor(totalSeconds / 60)
+	local seconds = math.floor(totalSeconds % 60)
+	local centiseconds = math.floor((ms % 1000) / 10)
+	return string.format("%d:%02d.%02d", minutes, seconds, centiseconds)
+end
+
+local function createTrialHUD()
+	if trialHud then
+		return
+	end
+
+	local playerGui = localPlayer:WaitForChild("PlayerGui")
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "TimeTrialHUD"
+	gui.ResetOnSpawn = false
+	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	gui.Parent = playerGui
+
+	-- Trial state HUD (shown during Armed/Running/Completed)
+	local hud = Instance.new("Frame")
+	hud.Name = "TrialHUD"
+	hud.Size = UDim2.new(0, 300, 0, 140)
+	hud.Position = UDim2.new(0.5, -150, 0, 140)
+	hud.AnchorPoint = Vector2.new(0.5, 0)
+	hud.BackgroundColor3 = Theme.Colors.Panel
+	hud.BackgroundTransparency = Theme.Transparency.PanelGlass
+	hud.Visible = false
+	hud.ZIndex = 25
+	hud.Parent = gui
+	makeCorner(hud, Theme.CornerRadius.Medium)
+	makeStroke(hud, Theme.Colors.Cyan, 1.5, 0.15)
+
+	local title = Instance.new("TextLabel")
+	title.Name = "Title"
+	title.Size = UDim2.new(1, -20, 0, 24)
+	title.Position = UDim2.new(0, 10, 0, 8)
+	title.BackgroundTransparency = 1
+	title.Font = Theme.Fonts.Heading
+	title.Text = "TIME TRIAL"
+	title.TextColor3 = Theme.Colors.Cyan
+	title.TextSize = 14
+	title.TextXAlignment = Enum.TextXAlignment.Left
+	title.Parent = hud
+
+	local status = Instance.new("TextLabel")
+	status.Name = "Status"
+	status.Size = UDim2.new(1, -20, 0, 20)
+	status.Position = UDim2.new(0, 10, 0, 34)
+	status.BackgroundTransparency = 1
+	status.Font = Theme.Fonts.Body
+	status.Text = "IDLE"
+	status.TextColor3 = Theme.Colors.MutedText
+	status.TextSize = 12
+	status.TextXAlignment = Enum.TextXAlignment.Left
+	status.Parent = hud
+	trialStatusLabel = status
+
+	local timer = Instance.new("TextLabel")
+	timer.Name = "Timer"
+	timer.Size = UDim2.new(1, -20, 0, 32)
+	timer.Position = UDim2.new(0, 10, 0, 56)
+	timer.BackgroundTransparency = 1
+	timer.Font = Theme.Fonts.Heading
+	timer.Text = "--:--.--"
+	timer.TextColor3 = Theme.Colors.White
+	timer.TextSize = 28
+	timer.TextXAlignment = Enum.TextXAlignment.Left
+	timer.Parent = hud
+	trialTimerLabel = timer
+
+	local checkpointLabel = Instance.new("TextLabel")
+	checkpointLabel.Name = "Checkpoint"
+	checkpointLabel.Size = UDim2.new(1, -20, 0, 20)
+	checkpointLabel.Position = UDim2.new(0, 10, 0, 90)
+	checkpointLabel.BackgroundTransparency = 1
+	checkpointLabel.Font = Theme.Fonts.Body
+	checkpointLabel.Text = "Checkpoint: 0/3"
+	checkpointLabel.TextColor3 = Theme.Colors.MutedText
+	checkpointLabel.TextSize = 11
+	checkpointLabel.TextXAlignment = Enum.TextXAlignment.Left
+	checkpointLabel.Parent = hud
+
+	local closeBtn = Instance.new("TextButton")
+	closeBtn.Name = "Close"
+	closeBtn.Size = UDim2.new(0, 24, 0, 24)
+	closeBtn.Position = UDim2.new(1, -30, 0, 8)
+	closeBtn.BackgroundColor3 = Theme.Colors.SecondaryBackground
+	closeBtn.Font = Theme.Fonts.Heading
+	closeBtn.Text = "X"
+	closeBtn.TextColor3 = Theme.Colors.White
+	closeBtn.TextSize = 14
+	closeBtn.ZIndex = 26
+	closeBtn.Parent = hud
+	makeCorner(closeBtn, Theme.CornerRadius.Small)
+	makeStroke(closeBtn, Theme.Colors.Pink, 1.2, 0.3)
+	closeBtn.Activated:Connect(function()
+		hud.Visible = false
+	end)
+
+	trialHud = hud
+end
+
+local function showTrialHUD(show: boolean)
+	if not trialHud then
+		createTrialHUD()
+	end
+	if trialHud then
+		trialHud.Visible = show
+	end
+end
+
+local function updateTrialUI(state: string, elapsedMs: number?, nextCP: number)
+	currentState = state
+	if state == "Running" then
+		elapsedStartTime = os.clock() - (elapsedMs or 0) / 1000
+	end
+
+	if not trialStatusLabel or not trialTimerLabel then
+		return
+	end
+
+	local statusText = string.upper(state)
+	local statusColor = Theme.Colors.MutedText
+	if state == "Armed" then
+		statusText = "ARMED"
+\t\tstatusColor = Theme.Colors.Gold
+	elseif state == "Running" then
+		statusText = "RUNNING"
+		statusColor = Theme.Colors.Green
+	elseif state == "Completed" then
+		statusText = "COMPLETED"
+		statusColor = Theme.Colors.Cyan
+	elseif state == "Cancelled" then
+		statusText = "CANCELLED"
+		statusColor = Theme.Colors.Coral
+	end
+	trialStatusLabel.Text = statusText
+	trialStatusLabel.TextColor3 = statusColor
+
+	if state == "Running" and elapsedMs then
+		trialTimerLabel.Text = formatTime(elapsedMs)
+		trialTimerLabel.Visible = true
+	else
+		trialTimerLabel.Text = formatTime(elapsedMs)
+		trialTimerLabel.Visible = state == "Completed" or state == "Cancelled"
+	end
+
+	local cpText = "Checkpoint: 0/3"
+	if nextCP and nextCP > 1 then
+		cpText = "Checkpoint: " .. tostring(math.min(nextCP - 1, 3)) .. "/3"
+	end
+	if state == "Completed" then
+		cpText = "Checkpoint: 3/3"
+	end
+	if trialCheckpointLabels[1] then
+		trialCheckpointLabels[1].Text = cpText
+	end
+end
+
+--[[==========================================================================
+	Records panel
+==============================================================================]]
+
+local function createRecordsPanel()
+	if recordsPanel then
+		return
+	end
+
+	local playerGui = localPlayer:WaitForChild("PlayerGui")
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "TimeTrialRecords"
+	gui.ResetOnSpawn = false
+	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	gui.Parent = playerGui
+
+	local panel = Instance.new("Frame")
+	panel.Name = "RecordsPanel"
+	panel.Size = UDim2.new(0, 520, 0, 380)
+	panel.Position = UDim2.new(0.5, 0, 0.5, 0)
+	panel.AnchorPoint = Vector2.new(0.5, 0.5)
+	panel.BackgroundColor3 = Theme.Colors.Panel
+	panel.BackgroundTransparency = Theme.Transparency.PanelGlass
+	panel.Visible = false
+	panel.ZIndex = 35
+	panel.Parent = gui
+	makeCorner(panel, Theme.CornerRadius.Large)
+	makeStroke(panel, Theme.Colors.Cyan, 2, 0.15)
+
+	local title = Instance.new("TextLabel")
+	title.Name = "Title"
+	title.Size = UDim2.new(1, -80, 0, 36)
+	title.Position = UDim2.new(0, 22, 0, 14)
+	title.BackgroundTransparency = 1
+	title.Font = Theme.Fonts.Heading
+	title.Text = "CRYSTAL SPEEDRUN RECORDS"
+	title.TextColor3 = Theme.Colors.Cyan
+	title.TextSize = 18
+	title.TextXAlignment = Enum.TextXAlignment.Left
+	title.Parent = panel
+
+	local closeBtn = Instance.new("TextButton")
+	closeBtn.Name = "Close"
+	closeBtn.Size = UDim2.new(0, 34, 0, 34)
+	closeBtn.Position = UDim2.new(1, -46, 0, 14)
+	closeBtn.BackgroundColor3 = Theme.Colors.SecondaryBackground
+	closeBtn.Font = Theme.Fonts.Heading
+	closeBtn.Text = "X"
+	closeBtn.TextColor3 = Theme.Colors.White
+	closeBtn.TextSize = 14
+	closeBtn.ZIndex = 36
+	closeBtn.Parent = panel
+	makeCorner(closeBtn, Theme.CornerRadius.Small)
+	makeStroke(closeBtn, Theme.Colors.Pink, 1.3, 0.25)
+	closeBtn.Activated:Connect(function()
+		panel.Visible = false
+	end)
+
+	-- Personal Best
+	local pbLabel = Instance.new("TextLabel")
+	pbLabel.Name = "PBLabel"
+	pbLabel.Size = UDim2.new(1, -44, 0, 40)
+	pbLabel.Position = UDim2.new(0, 22, 0, 62)
+	pbLabel.BackgroundTransparency = 1
+	pbLabel.Font = Theme.Fonts.Heading
+	pbLabel.Text = "Personal Best: --:--.--"
+	pbLabel.TextColor3 = Theme.Colors.White
+	pbLabel.TextSize = 16
+	pbLabel.TextXAlignment = Enum.TextXAlignment.Left
+	pbLabel.Parent = panel
+	recordsPBLabel = pbLabel
+
+	local lastLabel = Instance.new("TextLabel")
+	lastLabel.Name = "LastLabel"
+	lastLabel.Size = UDim2.new(1, -44, 0, 24)
+	lastLabel.Position = UDim2.new(0, 22, 0, 102)
+	lastLabel.BackgroundTransparency = 1
+	lastLabel.Font = Theme.Fonts.Body
+	lastLabel.Text = "Last Run: --"
+	lastLabel.TextColor3 = Theme.Colors.MutedText
+	lastLabel.TextSize = 12
+	lastLabel.TextXAlignment = Enum.TextXAlignment.Left
+	lastLabel.Parent = panel
+	recordsLastLabel = lastLabel
+
+	-- Leaderboard area
+	local lbLabel = Instance.new("TextLabel")
+	lbLabel.Name = "LBLabel"
+	lbLabel.Size = UDim2.new(1, -44, 0, 24)
+	lbLabel.Position = UDim2.new(0, 22, 0, 134)
+	lbLabel.BackgroundTransparency = 1
+	lbLabel.Font = Theme.Fonts.Heading
+	lbLabel.Text = "GLOBAL CRYSTAL SPEEDRUN"
+	lbLabel.TextColor3 = Theme.Colors.Cyan
+	lbLabel.TextSize = 13
+	lbLabel.TextXAlignment = Enum.TextXAlignment.Left
+	lbLabel.Parent = panel
+
+	local lbFrame = Instance.new("Frame")
+	lbFrame.Name = "LeaderboardFrame"
+	lbFrame.Size = UDim2.new(1, -44, 0, 160)
+	lbFrame.Position = UDim2.new(0, 22, 0, 160)
+	lbFrame.BackgroundColor3 = Theme.Colors.SecondaryBackground
+	lbFrame.BackgroundTransparency = 0.5
+	lbFrame.BorderSizePixel = 0
+	lbFrame.Parent = panel
+	makeCorner(lbFrame, Theme.CornerRadius.Medium)
+	recordsLeaderboardFrame = lbFrame
+
+	local lbList = Instance.new("UIListLayout")
+	lbList.Padding = UDim.new(0, 4)
+	lbList.SortOrder = Enum.SortOrder.LayoutOrder
+	lbList.Parent = lbFrame
+
+	recordsPanel = panel
+end
+
+local function showRecordsPanel(show: boolean)
+	if not recordsPanel then
+		createRecordsPanel()
+	end
+	if recordsPanel then
+		recordsPanel.Visible = show
+	end
+end
+
+local function updateRecordsUI(personalBestMs: number?, lastRunMs: number?, entries: any?)
+	if not recordsPBLabel or not recordsLastLabel then
+		return
+	end
+
+	if personalBestMs then
+		recordsPBLabel.Text = "Personal Best: " .. formatTime(personalBestMs)
+	else
+		recordsPBLabel.Text = "Personal Best: --"
+	end
+
+	if lastRunMs then
+		recordsLastLabel.Text = "Last Run: " .. formatTime(lastRunMs)
+	else
+		recordsLastLabel.Text = "Last Run: --"
+	end
+
+	-- Clear and rebuild leaderboard entries
+	if recordsLeaderboardFrame then
+		local listLayout = recordsLeaderboardFrame:FindFirstChildOfClass("UIListLayout")
+		for _, child in ipairs(recordsLeaderboardFrame:GetChildren()) do
+			if not child:IsA("UIListLayout") then
+				child:Destroy()
+			end
+		end
+
+		if entries then
+			for i, entry in ipairs(entries) do
+				if i > 10 then break end
+				local row = Instance.new("TextLabel")
+				row.Size = UDim2.new(1, -8, 0, 20)
+				row.BackgroundTransparency = 1
+				row.Font = Theme.Fonts.Body
+				row.TextSize = 12
+				row.TextXAlignment = Enum.TextXAlignment.Left
+				row.Text = string.format("#%d  %s  %s", i, entry.Name or "Unknown", formatTime(entry.Value))
+				row.TextColor3 = entry.IsSelf and Theme.Colors.Cyan or Theme.Colors.White
+				row.LayoutOrder = i
+				row.Parent = recordsLeaderboardFrame
+			end
+		end
+
+		if not entries or #entries == 0 then
+			local empty = Instance.new("TextLabel")
+			empty.Size = UDim2.new(1, -8, 0, 20)
+			empty.BackgroundTransparency = 1
+			empty.Font = Theme.Fonts.Body
+			empty.TextSize = 12
+			empty.Text = "No records yet."
+			empty.TextColor3 = Theme.Colors.MutedText
+			empty.TextXAlignment = Enum.TextXAlignment.Left
+			empty.Parent = recordsLeaderboardFrame
+		end
+	end
+end
+
+--[[==========================================================================
+	Remote handling
+==============================================================================]]
+
+function TimeTrialController.OnTrialState(state: any)
+	if not state then
+		return
+	end
+
+	local trialState = state.State
+	local elapsedMs = state.ElapsedMs
+	local nextCP = state.NextCheckpointIndex
+
+	updateTrialUI(trialState, elapsedMs, nextCP)
+
+	if trialState == "Armed" then
+		showTrialHUD(true)
+	elseif trialState == "Completed" then
+		showTrialHUD(true)
+		-- Show finish overlay after brief delay
+		task.delay(1.0, function()
+			if currentState == "Completed" then
+				showRecordsPanel(true)
+			end
+		end)
+	elseif trialState == "Cancelled" then
+		showTrialHUD(true)
+		task.delay(2.0, function()
+			if currentState == "Cancelled" then
+				showTrialHUD(false)
+			end
+		end)
+	elseif trialState == "Idle" then
+		showTrialHUD(false)
+	end
+end
+
+function TimeTrialController.ShowRecordsPanel(show: boolean)
+	if not show then
+		if recordsPanel then
+			recordsPanel.Visible = false
+		end
+		return
+	end
+	if not recordsPanel then
+		createRecordsPanel()
+	end
+	recordsPanel.Visible = true
+
+	-- Fetch leaderboard data via existing remote
+	local requestLeaderboard = remotesRef:FindFirstChild("RequestLeaderboard") :: RemoteEvent?
+	local leaderboardData = remotesRef:FindFirstChild("LeaderboardData") :: RemoteEvent?
+	if requestLeaderboard and leaderboardData then
+		-- Show loading state
+		updateRecordsUI(nil, nil, nil)
+		requestLeaderboard:FireServer("CrystalSpeedrun", "global")
+
+		local connection
+		connection = leaderboardData.OnClientEvent:Connect(function(payload: any)
+			if not payload or not payload.Ok then
+				updateRecordsUI(nil, nil, {})
+				connection:Disconnect()
+				return
+			end
+			local personalBest = nil
+			local lastRun = nil
+			-- Read personal best from player attribute
+			local pbAttr = localPlayer:GetAttribute("BestCrystalTimeMs")
+			if typeof(pbAttr) == "number" and pbAttr > 0 then
+				personalBest = pbAttr
+			end
+			updateRecordsUI(personalBest, lastRun, payload.Entries)
+			connection:Disconnect()
+		end)
+
+		-- Timeout cleanup
+		task.delay(5, function()
+			if connection then
+				connection:Disconnect()
+			end
+		end)
+	else
+		updateRecordsUI(nil, nil, {})
+	end
+end
+
+--[[==========================================================================
+	Initialization
+==============================================================================]]
+
+function TimeTrialController.Init(remotes: any, hudController: any)
+	remotesRef = remotes
+	hudRef = hudController
+
+	requestStartRemote = remotes:WaitForChild("RequestStartTrial")
+	trialStateRemote = remotes:WaitForChild("TrialState")
+
+	-- Start timer update loop for Running state
+	task.spawn(function()
+		while true do
+			task.wait(0.05)
+			if currentState == "Running" and elapsedStartTime then
+				local elapsedMs = math.floor((os.clock() - elapsedStartTime) * 1000)
+				if trialTimerLabel then
+					trialTimerLabel.Text = formatTime(elapsedMs)
+				end
+			end
+		end
+	end)
+
+	-- Add Records button to HUD side rail via tab callback
+	if hudRef and hudRef.BindTabCallback then
+		-- Records will be handled via ProgressionUIController tab
+	end
+end
+
+return TimeTrialController

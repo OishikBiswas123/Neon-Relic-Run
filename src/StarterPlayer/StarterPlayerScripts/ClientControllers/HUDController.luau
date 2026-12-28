@@ -35,6 +35,7 @@ local bossHPText: TextLabel? = nil
 
 local onDashRequested: (() -> ())? = nil
 local onOpenTab: ((string) -> ())? = nil
+local onOpenRecords: (() -> ())? = nil
 local toastToken = 0
 
 local magnetSlot: Frame? = nil
@@ -259,6 +260,10 @@ end
 
 function HUDController.BindTabCallback(cb: (string) -> ())
 	onOpenTab = cb
+end
+
+function HUDController.BindRecordsCallback(cb: () -> ())
+	onOpenRecords = cb
 end
 
 function HUDController.GetScreenGui(): ScreenGui?
@@ -554,6 +559,13 @@ function HUDController.Init()
 			Color = Theme.Colors.Purple,
 			OnClick = function()
 				if onOpenTab then onOpenTab("COLLECTION") end
+			end,
+		},
+		{
+			Label = "RECORDS",
+			Color = Theme.Colors.Gold,
+			OnClick = function()
+				if onOpenRecords then onOpenRecords() end
 			end,
 		},
 	}

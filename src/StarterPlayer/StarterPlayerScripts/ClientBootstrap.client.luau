@@ -1,4 +1,4 @@
---!strict
+﻿--!strict
 -- ClientBootstrap.client.luau
 -- Single client entry point for NEON RELIC RUN: THE LOST DIMENSIONS.
 
@@ -16,6 +16,7 @@ local CollectibleVFXController = require(Controllers.CollectibleVFXController)
 local HUDController = require(Controllers.HUDController)
 local ProgressionUIController = require(Controllers.ProgressionUIController)
 local MovementController = require(Controllers.MovementController)
+local TimeTrialController = require(Controllers.TimeTrialController)
 
 WorldVFXController.Init()
 CollectibleVFXController.Init()
@@ -28,6 +29,10 @@ if screenGui then
 	end)
 end
 MovementController.Init(remotes, HUDController)
+TimeTrialController.Init(remotes, HUDController)
+HUDController.BindRecordsCallback(function()
+	TimeTrialController.ShowRecordsPanel(true)
+	end)
 
 local portalTransition = remotes:WaitForChild("PortalTransition") :: RemoteEvent
 local notify = remotes:WaitForChild("Notify") :: RemoteEvent
@@ -63,6 +68,11 @@ requestProgressSync:FireServer()
 openStationModal.OnClientEvent:Connect(function(tabName: string)
 	ProgressionUIController.OpenTab(tabName)
 end)
+
+local trialState = remotes:WaitForChild("TrialState") :: RemoteEvent
+	trialState.OnClientEvent:Connect(function(state: any)
+		TimeTrialController.OnTrialState(state)
+	end
 
 task.delay(1.1, function()
 	HUDController.ShowToast("Welcome to The Neon Sanctuary! Step into the Crystal Kingdom portal ahead.", "info")
