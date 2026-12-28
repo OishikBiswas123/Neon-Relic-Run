@@ -409,7 +409,12 @@ local function claimLease(key: string, sessionId: string): (string, any, any)
 		conflict = false
 		local data, owner, expiresAt, saveVersion = parseStored(current)
 		local now = os.time()
-		if owner ~= nil and owner ~= sessionId and expiresAt > now then
+		if
+			owner ~= nil
+			and owner ~= sessionId
+			and isValidLeaseExpiry(expiresAt)
+			and expiresAt > now
+		then
 			conflict = true
 			return nil
 		end
@@ -458,11 +463,25 @@ local function persistSnapshot(userId: number, meta: SessionMeta, snapshot: any,
 		if typeof(current.SaveVersion) == "number" then
 			saveVersion = math.max(0, math.floor(current.SaveVersion))
 		end
-		if typeof(owner) ~= "string" or owner ~= meta.SessionId or saveVersion < meta.SaveVersion then
+		local now = os.time()
+		local currentExpiry = current.LeaseExpiresAt
+		local activeLease = false
+		if typeof(currentExpiry) == "number" and isValidLeaseExpiry(currentExpiry) then
+			activeLease = currentExpiry > now
+		end
+		-- Ownership is valid only while the envelope names this session and its
+		-- stored deadline is finite and still in the future. Expired sessions
+		-- can never save, renew, or release, even if no other server has claimed
+		-- the lease yet. This check runs atomically inside UpdateAsync.
+		if
+			typeof(owner) ~= "string"
+			or owner ~= meta.SessionId
+			or saveVersion < meta.SaveVersion
+			or not activeLease
+		then
 			conflict = true
 			return nil
 		end
-		local now = os.time()
 		local nextOwner = meta.SessionId
 		local nextExpiry = now + LEASE_DURATION_SECONDS
 		if releaseLease then

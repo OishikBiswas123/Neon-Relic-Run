@@ -192,6 +192,13 @@ local function isBetter(category: Category, candidate: number, reference: number
 	return candidate > reference
 end
 
+local function recordConfirmed(category: Category, userId: number, value: number)
+	local previous = confirmed[category.Id][userId]
+	if previous == nil or isBetter(category, value, previous) then
+		confirmed[category.Id][userId] = value
+	end
+end
+
 -- Pure monotonic transform used inside OrderedDataStore UpdateAsync and the
 -- local preview store. Stale/duplicate/out-of-order updates can never regress
 -- an existing record.
@@ -937,8 +944,11 @@ flushPending = function(ignoreSpacing: boolean?): number
 			local canWrite = entry.Authorization == "Finalized"
 			local discard = false
 			if not canWrite then
-				-- "Live": only a currently writable session may publish a value
-				-- that has not yet passed a final save.
+				-- "Live": a currently writable DataService session is sufficient
+				-- authorization to start this monotonic projection write. Once
+				-- started, an in-flight write cannot be cancelled and may still
+				-- commit even if the player leaves and the final save later
+				-- fails; AwaitingFinalSave gates only writes that have not started.
 				local player = Players:GetPlayerByUserId(userId) :: Player?
 				if player and DataService.IsWritable(player) then
 					canWrite = true
@@ -964,10 +974,15 @@ flushPending = function(ignoreSpacing: boolean?): number
 				-- May yield. A newer value can be coalesced into this entry while
 				-- the write is in flight, so re-check it afterwards.
 				local ok, persistedValue, err = backingUpdate(category, userId, attemptedValue)
+				if ok and persistedValue ~= nil then
+					-- Record what the store now holds even if a final-save outcome
+					-- removed this entry while the write was in flight, so a later
+					-- rejoin does not submit a redundant duplicate write.
+					recordConfirmed(category, userId, normalizeValue(category, persistedValue) or attemptedValue)
+				end
 				if pendingForCategory[userId] == entry then
 					if ok and persistedValue ~= nil then
 						local finalValue = normalizeValue(category, persistedValue) or attemptedValue
-						confirmed[category.Id][userId] = finalValue
 						if entry.Value == attemptedValue then
 							pendingForCategory[userId] = nil
 							pendingCount -= 1
