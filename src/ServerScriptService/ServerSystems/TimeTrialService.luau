@@ -627,17 +627,20 @@ local function createGateVisual(center: Vector3, name: string, color: Color3)
 	crossbeam.Parent = gateFolder
 
 	-- Proximity prompt on left post for arming the trial
-	local prompt = Instance.new("ProximityPrompt")
-	prompt.Name = "StartTrialPrompt"
-	prompt.ActionText = "Start Time Trial"
-	prompt.ObjectText = name
-	prompt.HoldDuration = 0.5
-	prompt.MaxActivationDistance = START_ARM_RADIUS
-	prompt.RequiresLineOfSight = false
-	prompt.Triggered:Connect(function(triggeringPlayer: Player)
-		armTrial(triggeringPlayer)
-	end)
-	prompt.Parent = leftPost
+	-- Proximity prompt on left post for arming the trial (start gate only)
+	if name == "StartGate" then
+		local prompt = Instance.new("ProximityPrompt")
+		prompt.Name = "StartTrialPrompt"
+		prompt.ActionText = "Start Time Trial"
+		prompt.ObjectText = name
+		prompt.HoldDuration = 0.5
+		prompt.MaxActivationDistance = START_ARM_RADIUS
+		prompt.RequiresLineOfSight = false
+		prompt.Triggered:Connect(function(triggeringPlayer: Player)
+			armTrial(triggeringPlayer)
+		end)
+		prompt.Parent = leftPost
+	end
 end
 
 local function createCheckpoint(center: Vector3, order: number)

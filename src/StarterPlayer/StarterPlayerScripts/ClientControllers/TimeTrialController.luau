@@ -150,6 +150,7 @@ local function createTrialHUD()
 	checkpointLabel.TextSize = 11
 	checkpointLabel.TextXAlignment = Enum.TextXAlignment.Left
 	checkpointLabel.Parent = hud
+	trialCheckpointLabels[1] = checkpointLabel
 
 	local closeBtn = Instance.new("TextButton")
 	closeBtn.Name = "Close"
@@ -424,27 +425,26 @@ function TimeTrialController.OnTrialState(state: any)
 	local nextCP = state.NextCheckpointIndex
 	lastRunMs = state.LastRunMs
 
+	if trialState == "Armed" or trialState == "Running" or trialState == "Completed" or trialState == "Cancelled" then
+		showTrialHUD(true)
+	elseif trialState == "Idle" then
+		showTrialHUD(false)
+	end
+
 	updateTrialUI(trialState, elapsedMs, nextCP)
 
-	if trialState == "Armed" then
-		showTrialHUD(true)
-	elseif trialState == "Completed" then
-		showTrialHUD(true)
-		-- Show finish overlay after brief delay
+	if trialState == "Completed" then
 		task.delay(1.0, function()
 			if currentState == "Completed" then
 				showRecordsPanel(true)
 			end
 		end)
 	elseif trialState == "Cancelled" then
-		showTrialHUD(true)
 		task.delay(2.0, function()
 			if currentState == "Cancelled" then
 				showTrialHUD(false)
 			end
 		end)
-	elseif trialState == "Idle" then
-		showTrialHUD(false)
 	end
 end
 
