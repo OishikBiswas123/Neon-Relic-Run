@@ -1,11 +1,11 @@
 # Neon Relic Run: The Lost Dimensions — Development Status
 
-**Last Updated:** 2026-12-27  
-**Project Folder:** `C:\Users\msi\Desktop\NeonRelicRun`  
-**GitHub Backup:** `https://github.com/OishikBiswas123/Neon-Relic-Run.git`  
-**Place File:** `Place1.rbxl` (saved locally; `src/` mirrors all 29 Studio scripts byte-for-byte)  
-**Current Phase:** **Phase 4 — Stage 1: Leaderboard Foundation & Persistence (Complete on `phase4-stage1`; awaiting owner review)**  
-**Branch State:** `phase4-stage1` was created from `phase3-recovery`; PR #1 and `phase3-recovery` are unchanged and unmerged; `main` remains at the Phase 2 commit. **No Roblox publish performed. Stages 2–4 not started.**
+- **Last Updated:** 2026-12-28
+- **Project Folder:** `C:\Users\msi\Desktop\NeonRelicRun`
+- **GitHub Backup:** `https://github.com/OishikBiswas123/Neon-Relic-Run.git`
+- **Place File:** `Place1.rbxl` (saved locally; `src/` mirrors all 29 Studio scripts byte-for-byte)
+- **Current Phase:** **Phase 4 — Stage 1: Leaderboard Foundation & Persistence (Complete on `phase4-stage1`; review corrections `cdff109`/`3a3913e` pushed; awaiting owner approval)**
+- **Branch State:** `phase4-stage1` was created from `phase3-recovery`; PR #1 and `phase3-recovery` are unchanged and unmerged; `main` remains at the Phase 2 commit. **No Roblox publish performed. Stages 2–4 not started.**
 
 ---
 
@@ -27,7 +27,7 @@
 
 ### Phase 3: Progression & Core Systems (Recovered & Hardened)
 - **DataService hardening (`DataService.luau`):**
-  - `UserId`-keyed keys (`NRR_Player_<UserId>`) for RTBF-friendly persistence; `DataVersion = 2`.
+  - `UserId`-keyed keys (`NRR_Player_<UserId>`) for RTBF-friendly persistence; Phase 3 used `DataVersion = 2`, which Phase 4 Stage 1 automatically reconciles/migrates to schema v3 (`BestCrystalTimeMs` default `0`).
   - Load retries (4x), write retries (3x), full schema validation/reconciliation against configs, XP curve recomputation, clamped values, invalid pet/upgrade/mission IDs stripped.
   - Duplicate owned pets preserved; equipped list validated against owned copy counts and slot cap.
   - `UpdateAsync` envelope writes with a per-session lease, lease expiry, and `SaveVersion` checks. Concurrent cross-server sessions cannot silently overwrite each other: a conflicting session is loaded read-only with saves blocked and a warning to the player, and a stale lease holder gets its writes rejected. Legacy raw saves migrate into the envelope on first claim.
@@ -51,6 +51,8 @@
 ---
 
 ## Phase 3 Live Verification Results (Local Unpublished Studio Playtest)
+
+> Historical Phase 3 results at the 27-script milestone. Phase 4 Stage 1 later added `LeaderboardConfig.luau` and `LeaderboardService.luau`, bringing the project to **29 scripts** and **76/76** standalone tests; current Stage 1 checks are recorded below.
 
 - **Compile check:** all 27 script sources loaded via `loadstring` in Studio Edit mode — **0 errors**.
 - **Source parity:** all 27 scripts re-extracted from saved `Place1.rbxl` match `src/` **27/27 exact bytes**.
@@ -100,6 +102,9 @@
   - `DataService`: **19/19** — legacy v2 save migration to v3 with PB `0` + attributes/sync, fractional/negative PB reconciliation, PB persistence through coalesced save path, foreign active lease read-only block, expired lease claim + PB save, lease loss while online blocks saves/writability, leaving releases lease/blocks writability/flushes final PB, unknown player never writable, delayed DataStore acquisition keeps exact envelope expiry in metadata (no local extension), normal save renews lease with exact `UpdateAsync` expiry, acquisition resolving after actual expiry is not writable, invalid acquired `LeaseExpiresAt` blocks session read-only without a local lease, save before expiry renews exact deadline, expired session with no new owner cannot save/renew and stays blocked, new session claiming expired lease before old saves preserves new owner data, lease expiring before in-flight save transform rejects stale write, new session claim during old in-flight save wins atomically, active renewed lease blocks competing new session claim, and save committed before expiry keeps exact renewal when response arrives after old deadline.
 - **Compile check:** all **29/29** `src/**/*.luau` files compile with `luau-compile`; all **29/29** Studio script sources load via `loadstring` in Studio Edit mode — **0 errors**.
 - **Source parity:** saved `Place1.rbxl` (29 scripts) matches `src/` **29/29 exact bytes** (re-verified in Studio Edit mode after stopping Playtest).
+- **Review correction test coverage (23 new tests total, 53 → 76):**
+  - `cdff109` (15 tests, 53 → 68): leaderboard leave/final-save consistency (retain awaiting final save, flush without `Player` only on `"ok"`, discard on failure/conflict/block, durable floor fallback, shutdown gating) and exact lease deadline handling (delayed acquisition/renewal expiry, invalid acquired expiry blocking, save/lease-loss/leave edge cases).
+  - `3a3913e` (8 tests, 68 → 76): in-flight authorized leaderboard write completing after `PlayerRemoving` + failed final save with confirmed-cache dedup on rejoin (1 cloud test), plus atomic lease checks (7 DataService tests): save before expiry renews exact deadline; expired session with no new owner cannot save/renew and stays blocked; new session claims expired lease before old save preserves new data; lease expiry during in-flight save rejects stale transform; new claim during old in-flight save wins atomically; active renewed lease blocks competing claim; save committed before expiry keeps exact renewal when response crosses old deadline.
 - **Live local Studio Playtest (unpublished `GameId == 0`, preview mode):**
   - Startup logs: `[DataService] Local unpublished Studio place — using in-memory session storage...`, `[LeaderboardService] Local unpublished Studio place — leaderboard writes use in-memory preview data.`, `[NeonRelicRun] Server Phase 4 Stage 1 initialized cleanly.`, `[NeonRelicRun] Client Phase 3 initialized cleanly.` — zero runtime errors/warnings.
   - `RequestProgressSync` / `SyncProgression` returned `DataVersion = 3`, `BestCrystalTimeMs = 0`, `LifetimeEnergy = 0`; PB attribute present.
@@ -108,7 +113,7 @@
   - Collected a Crystal Fragment: `DimensionFragments = 1`, `RelicEnergy = 45`; global boards returned self `LifetimeRelicEnergy = 45` rank 1 and `LifetimeCrystalFragments = 1` rank 1, confirming multi-category progression sync, preview write/read, and remote responses. An immediate follow-up request within 0.75 s was dropped by the cooldown as designed.
 
 ### Verification Limits / Follow-ups
-- **Cloud DataStore persistence** cannot be exercised in this unpublished local place (`GameId == 0`); local playtests use the in-memory envelope/lease fallback. The local fallback save path was exercised directly in Studio (`SavePlayer` true on repeated saves, clean `PlayerRemoving`/`BindToClose` shutdown with no warnings) and the cloud `GetAsync`/`UpdateAsync` wrappers compile cleanly. Publish only with explicit owner approval, then verify `GetAsync`/`UpdateAsync` across rejoin and server restart and test active-session lease conflicts.
+- **Cloud DataStore persistence** cannot be exercised in this unpublished local place (`GameId == 0`); local playtests use the in-memory envelope/lease fallback. The local fallback save path was exercised directly in Studio (`SavePlayer` true on repeated saves, clean `PlayerRemoving`/`BindToClose` shutdown with no warnings) and the cloud `GetAsync`/`UpdateAsync` wrappers compile cleanly. Deterministic standalone tests use a fake shared DataStore with mock time and injected in-flight delays to cover lease acquisition, expiry, competing cross-server claims, in-flight expiry, and atomic rejection; real cloud `UpdateAsync` concurrency/timing/quotas still require live verification. Publish only with explicit owner approval, then verify `GetAsync`/`UpdateAsync` across rejoin and server restart and test active-session lease conflicts.
 - **Physical mid-air Glide flight** could not be automated in Studio command context (VirtualInputManager `SendKeyEvent` requires RobloxScript capability). The client `InputAction` (`Glide`) was verified live with `KeyboardSpace`, `GamepadA`, and `TouchGlideButton` bound to `MainHUD.AbilityDock.GlideSlot`; HUD states and server attribute unlock were verified. Perform a manual Space/Gamepad A/mobile hold-glide flight check in the next live playtest.
 - **Real UTC midnight rollover** was not waited out in real time; `EnsureDaily` and the 30s rollover loop were verified by code inspection and compile/runtime startup; a debug-session rollover check was not possible because Studio command-bar `require` creates a fresh module context outside the running server session.
 - **Phase 4 Stage 1 cloud OrderedDataStore verification is pending explicit publish approval.** The local unpublished place uses the preview memory store, so real cross-server `UpdateAsync` races, production OrderedDataStore tie ordering/quotas, and `GetSortedAsync` behavior against live Roblox cloud data were not exercised. Standalone cloud-mode tests cover the wrapper logic with fake stores only.
@@ -118,14 +123,20 @@
 ---
 
 ## Next Milestone: Phase 4 — Multiplayer & Social (Stages 2–4 Not Started)
-- Stage 1 (complete on `phase4-stage1`, awaiting review): leaderboard config/persistence foundation, scope-aware reads, preview fallback, tests/docs.
+- Stage 1 (complete on `phase4-stage1`, review corrections pushed, awaiting owner approval): leaderboard config/persistence foundation, scope-aware reads, preview fallback, tests/docs.
 - Stage 2 (not started): Crystal Kingdom time-trial run course/scope, prompt-arms-start timing, invalid-run handling, PB recording, and `RECORDS` UI/nav (separate approval before starting).
 - Later stages (not started): group exploration & shared Guardian encounters, optional party support (`Player.PartyId` / `SocialService`).
 - Cloud publish + live `OrderedDataStore` verification (requires separate explicit publish approval).
 
 ## Phase 4 Stage 1 Handoff State
 - `phase4-stage1` was created from `phase3-recovery`; `phase3-recovery` and PR #1 are unchanged, unmerged, and untouched. `main` remains at the Phase 2 commit.
-- Review corrections on `phase4-stage1`: pending leaderboard submissions survive `PlayerRemoving` until DataService's final save outcome and flush without a `Player` only on success, while a write already in flight from a live writable session may complete and is recorded to prevent duplicate rejoin backfill; `DataService` uses the validated exact `LeaseExpiresAt` from the acquired/renewed envelope instead of extending the lease locally, and rejects expired-lease saves/renewals/releases atomically inside `UpdateAsync` even before another server claims. Standalone tests now **76/76**; Studio compile **29/29**; `src/` ↔ `Place1.rbxl` parity **29/29**.
+- **Commit history on `phase4-stage1`:**
+  - `64aa4db` — Stage 1 leaderboard foundation and persistence (config, schema v3, `LeaderboardService`, bootstrap/remote hooks, tests/docs, initial `Place1.rbxl` sync).
+  - `cdff109` — Review correction 1: pending leaderboard authorization states (`Live`/`AwaitingFinalSave`/`Finalized`), `OnPlayerFinalized` lifecycle, `DurableValue` fallback, shutdown final-save gating, and exact validated `LeaseExpiresAt` acquisition/renewal (15 new tests → 68/68).
+  - `3a3913e` — Review correction 2: atomic `UpdateAsync` rejection of expired/invalid/non-owned save/renew/release transforms, claim validation for malformed expiry, in-flight leaderboard write consistency boundary + confirmed-cache dedup (8 new tests → 76/76), docs and `Place1.rbxl` sync.
+  - Documentation-only refresh (this update) records the final architecture, handoff state, test coverage, and remaining limits across `GAME_ARCHITECTURE.md`, `DEVELOPMENT_STATUS.md`, `README.md`, and `TODO.md`.
+- **Current guarantees:** `DataService` is the sole player-data authority; pending leaderboard submissions survive `PlayerRemoving` until DataService's final save outcome and flush without a `Player` only on success, while a write already in flight from a live writable session may complete and is recorded to prevent duplicate rejoin backfill (global boards are a monotonic projection of authorized session progress, not a strict durable-only mirror). `DataService` uses the validated exact `LeaseExpiresAt` from the acquired/renewed envelope, rejects expired-lease saves/renewals/releases atomically inside `UpdateAsync` even before another server claims, and ignores malformed foreign expiry during claims.
+- **Verification:** standalone tests **76/76** (preview 30, cloud 15, spacing 4, remote 8, DataService 19); `luau-compile` **29/29**; Studio `loadstring` compile **29/29**; `src/` ↔ `Place1.rbxl` byte parity **29/29**; local unpublished Studio preview playtest recorded above.
 - No publish, merge, branch deletion, or force-push was performed. No map/Workspace geometry was edited; `Place1.rbxl` changes are script sync only.
 - `src/` contains 29 mirrored Luau files matching `Place1.rbxl` 29/29 byte-for-byte; no credentials, temp tests, or generated artifacts are tracked in the repo.
-- **Not published to Roblox.** Remaining live checks: published-server cloud DataStore save/load and session-lease conflict test, live cloud OrderedDataStore behavior, manual keyboard/gamepad/touch mid-air Glide, real UTC midnight rollover, and Stage 2+ work.
+- **Not published to Roblox.** Remaining checks/limits: published-server cloud DataStore save/load and session-lease conflict test, live cloud OrderedDataStore behavior/quotas/tie ordering, bounded 8 s shutdown leaderboard drain under unusually slow cloud writes, manual keyboard/gamepad/touch mid-air Glide, real UTC midnight rollover, and Stage 2+ work.
