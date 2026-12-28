@@ -34,6 +34,7 @@ local bossHPFill: Frame? = nil
 local bossHPText: TextLabel? = nil
 
 local onDashRequested: (() -> ())? = nil
+local onDoubleJumpRequested: (() -> ())? = nil
 local onOpenTab: ((string) -> ())? = nil
 local onOpenRecords: (() -> ())? = nil
 local toastToken = 0
@@ -260,6 +261,10 @@ end
 
 function HUDController.BindTabCallback(cb: (string) -> ())
 	onOpenTab = cb
+end
+
+function HUDController.BindDoubleJumpCallback(cb: () -> ())
+	onDoubleJumpRequested = cb
 end
 
 function HUDController.BindRecordsCallback(cb: () -> ())
@@ -615,12 +620,13 @@ function HUDController.Init()
 	dockLayout.Padding = UDim.new(0, 10)
 	dockLayout.Parent = dock
 
-	-- Double Jump indicator slot
-	local djSlot = Instance.new("Frame")
+	-- Double Jump button slot (touch-friendly on mobile)
+	local djSlot = Instance.new("TextButton")
 	djSlot.Name = "DoubleJumpSlot"
 	djSlot.LayoutOrder = 1
 	djSlot.Size = UDim2.new(0, 86, 0, 56)
 	djSlot.BackgroundColor3 = Theme.Colors.Panel
+	djSlot.AutoButtonColor = false
 	djSlot.Parent = dock
 	makeCorner(djSlot, Theme.CornerRadius.Medium)
 	makeStroke(djSlot, Theme.Colors.Cyan, 1.6, 0.1)
@@ -646,6 +652,13 @@ function HUDController.Init()
 	djSub.TextSize = 10
 	djSub.Parent = djSlot
 	doubleJumpStatusText = djSub
+
+	-- Double jump button click/tap handler
+	djSlot.Activated:Connect(function()
+		if onDoubleJumpRequested then
+			onDoubleJumpRequested()
+		end
+	end)
 
 	-- Dash clickable button (Desktop + Mobile + Gamepad visual)
 	local dashBtn = Instance.new("TextButton")

@@ -197,7 +197,7 @@ function MovementController.TriggerDash()
 	end)
 end
 
-local function onJumpRequest()
+local function triggerDoubleJump()
 	if not humanoid or not hrp or humanoid.Health <= 0 then
 		return
 	end
@@ -217,6 +217,10 @@ local function onJumpRequest()
 	local djVel = (localPlayer:GetAttribute("DoubleJumpVelocity") or GameConfig.Movement.DoubleJumpVelocity) :: number
 	hrp.AssemblyLinearVelocity = Vector3.new(vel.X, djVel, vel.Z)
 	spawnJumpRing(hrp.Position - Vector3.new(0, 2.5, 0), Theme.Colors.Cyan)
+end
+
+local function onJumpRequest()
+	triggerDoubleJump()
 end
 
 local function bindCharacter(character: Model)
@@ -254,6 +258,9 @@ function MovementController.Init(remotes: Folder, hudController: any)
 
 	hudController.BindDashCallback(function()
 		MovementController.TriggerDash()
+	end)
+	hudController.BindDoubleJumpCallback(function()
+		MovementController.TriggerDoubleJump()
 	end)
 
 	-- Bind modern Input Action System Dash action (Keyboard Q / Shift + Gamepad X)
