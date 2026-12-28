@@ -26,6 +26,7 @@ ServerScriptService
     ├── SecurityService     # Rate limiting, sanity checks, server-authoritative validation
     ├── DataService         # UserId-keyed DataStore persistence (schema v3): UpdateAsync envelopes, 180 s session leases/version checks, exact validated expiry, atomic ownership/expiry rejection, retries, validation, coalesced saves, autosave, UTC daily reset, IsWritable guard, OnPlayerFinalized lifecycle, memory fallback
     ├── LeaderboardService  # Server-authoritative OrderedDataStore projections: monotonic writes, Live/AwaitingFinalSave/Finalized queue authorization, confirmed cache, bounded queue/backoff, cached top-N global reads, live server rankings, validated read remote, preview fallback
+    ├── TimeTrialService    # Server-authoritative time-trial system: state machine (Idle→Armed→Running→Completed/Cancelled), start gate with ProximityPrompt arming, server-authoritative timer via os.clock(), 3 checkpoints with 3D bounds validation (halfWidth=6, halfHeight=13) and forward-direction crossing check, finish gate requiring all 3 checkpoints completed, personal-best persistence via DataService.SavePlayer with safe rollback on failed/uncertain save, leaderboard submission via LeaderboardService.SyncFromData only after confirmed save, IsWritable guard for read-only/blocked/expired sessions
     ├── PlayerService       # Player loading, spawn/respawn, attribute seeding, checkpoint & void safety
     ├── CurrencyService     # Relic Energy, Star Tokens, Dimension Fragments, XP/Level-Up, daily progress tracking
     ├── PortalService       # Server-validated dimension portal entry/return + "Open" station prompts
@@ -43,8 +44,9 @@ StarterPlayer
     ├── ClientBootstrap     # Single client entry point; connects remotes & requests initial snapshot
     └── ClientControllers
         ├── MovementController        # Double jump, dash, cross-platform Energy Glide, VFX
-        ├── HUDController             # Responsive MainHUD, ability slots, cooldowns, toasts, transitions
+        ├── HUDController             # Responsive MainHUD, ability slots, cooldowns, toasts, transitions, Records button + BindRecordsCallback
         ├── ProgressionUIController   # Upgrades / Pets / Missions / Collection / Worlds modal UI
+        ├── TimeTrialController       # Client UI: start prompt interaction, timer HUD, checkpoint indicators, finish overlay, Records panel with personal best/last run/global leaderboard
         ├── WorldVFXController        # Hub Relic Core & portal VFX
         └── CollectibleVFXController  # Per-player collectible hiding & pickup VFX
 
@@ -138,3 +140,52 @@ Workspace
 - Leaderboards mirror server-owned `DataService` stats only; clients never submit scores. `LeaderboardService` reads values through `DataService.IsWritable` (live unblocked session with an unexpired lease), validates category/scope and rate-limits `RequestLeaderboard`, writes with monotonic `OrderedDataStore:UpdateAsync` transforms that prevent regression (higher-is-better maximum / speedrun minimum), coalesces and spaces writes within Roblox server budgets, caches one-page global reads with failure backoff, redacts public `UserId`s, and never claims a global rank outside the fetched top-N. Unpublished places use an in-memory preview store instead of cloud OrderedDataStores. Pending values are retained across `PlayerRemoving` as awaiting final-save outcomes: `DataService.OnPlayerFinalized` releases them for Player-less flushing only when the departing session's final save succeeds, discards them on failure/conflict/block, and shutdown holds live entries until final-save outcomes arrive before draining within its timeout. Authorization to start a write is checked immediately before that write: a live writable session may start a monotonic projection write, while entries awaiting finalization never write on failure. An `OrderedDataStore:UpdateAsync` already in flight cannot be cancelled, so it may still commit if the player leaves and the final save later fails; the persisted value is recorded in the confirmed cache to prevent duplicate rejoin backfill. The global board is therefore a monotonic projection of authorized session progress, not a strict durable-only mirror.
 - `DataService` lease deadlines come from the validated `LeaseExpiresAt` inside the `UpdateAsync` acquisition/renewal envelope (finite positive number), never from `os.time()` plus the lease duration after the network round trip; malformed acquired expiry blocks the session read-only, and `IsWritable` compares against the exact stored deadline. Save and release transforms atomically verify inside `UpdateAsync` that the cloud envelope still names this session, its `SaveVersion` is not behind local state, and its stored `LeaseExpiresAt` is valid and still in the future. An expired session can never save, renew, or release even if no new owner has claimed the lease; a new session claiming after expiry wins, an active renewed lease blocks competing claims, and a save committed before expiry retains its exact renewed deadline even if the response arrives after the old deadline.
 - `DataService` schema v3 persists `BestCrystalTimeMs` (personal best, 0 until a valid run, capped at 24 h) and migrates legacy saves with default `0`; the field is synced to clients and mirrored as a player attribute for future HUD/timer use.
+
+---
+
+## 6. Phase 4 Stage 2 — Crystal Kingdom Time Trials
+
+### Authority and data flow
+- `DataService` remains the sole authority for player progression and `BestCrystalTimeMs`.
+- `TimeTrialService` is server-authoritative for all timing and validation; clients never submit times, scores, or checkpoint progress.
+- `LeaderboardService` projects `BestCrystalTimeMs` into the `CrystalSpeedrun` `OrderedDataStore` (`NRR_LB_CrystalSpeedrun_v1`, Lower/better).
+- `Bootstrap` initializes `TimeTrialService` after `DataService` and `LeaderboardService`; `ClientBootstrap` initializes `TimeTrialController`.
+
+### Time-trial state machine
+- States: `Idle → Armed → Running → Completed / Cancelled`
+- Players approach the start gate and interact with the ProximityPrompt to arm a run (`Armed` state).
+- The timer starts only on a valid forward crossing of the start gate plane.
+- Players must pass all 3 checkpoints in order via forward plane-crossing validation.
+- The finish gate accepts only valid runs (all 3 checkpoints completed + valid forward crossing).
+- Personal-best is updated only when a faster valid run is achieved; never overwritten with a slower time.
+
+### Checkpoint validation
+- Each checkpoint is a server-authoritative 3D trigger volume with `halfWidth = 6`, `halfHeight = 13`.
+- A valid entry crosses the entry plane (2 studs forward of checkpoint center) in the forward direction.
+- The interpolated crossing point must satisfy both horizontal (`|offsetRight| ≤ 6`) and vertical (`|offsetUp| ≤ 13`) bounds.
+- Skipping a checkpoint (entering a later one out of order) cancels the run.
+- Entering an already-completed checkpoint is ignored.
+
+### Finish validation
+- Requires state `Running` and all 3 checkpoints completed.
+- Requires valid forward plane crossing within gate width/height bounds.
+- Final time computed as `os.clock() - startTime`, clamped to `1..86_400_000` ms.
+
+### Personal-best persistence
+- `BestCrystalTimeMs` (schema v3 field, default 0, capped at 86,400,000 ms / 24 h).
+- Server mutates `BestCrystalTimeMs`, calls `DataService.SavePlayer`; on success calls `DataService.SyncClient` + `LeaderboardService.SyncFromData`; on failure rolls back in-memory value.
+- Leaderboard submission only occurs after a confirmed successful save (`IsWritable` check).
+- Read-only/blocked/expired-lease sessions cannot submit ranked results.
+
+### Timing
+- Server-authoritative using `os.clock()` (monotonic).
+- Movement validation uses time-aware threshold: `maxDelta = (120 + 25) * min(elapsedSinceLastSample, 0.5)` studs.
+- Implausible movement cancels the trial without resetting the baseline.
+
+### Remotes
+- `RequestStartTrial` (C→S): client requests to arm a trial; server validates proximity, rate limit, session state.
+- `TrialState` (S→C): server pushes run state, elapsed time, checkpoint progress, final result.
+
+### Remotes (`RemoteNames.luau`)
+- `RequestStartTrial` — client requests to arm a time-trial run
+- `TrialState` — server pushes trial state, elapsed time, checkpoint progress, final result

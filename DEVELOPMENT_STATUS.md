@@ -3,9 +3,9 @@
 - **Last Updated:** 2026-12-28
 - **Project Folder:** `C:\Users\msi\Desktop\NeonRelicRun`
 - **GitHub Backup:** `https://github.com/OishikBiswas123/Neon-Relic-Run.git`
-- **Place File:** `Place1.rbxl` (saved locally; `src/` mirrors all 29 Studio scripts byte-for-byte)
-- **Current Phase:** **Phase 4 — Stage 1: Leaderboard Foundation & Persistence (Complete on `phase4-stage1`; review corrections `cdff109`/`3a3913e` pushed; awaiting owner approval)**
-- **Branch State:** `phase4-stage1` was created from `phase3-recovery`; PR #1 and `phase3-recovery` are unchanged and unmerged; `main` remains at the Phase 2 commit. **No Roblox publish performed. Stages 2–4 not started.**
+- **Place File:** `Place1.rbxl` (saved locally; `src/` mirrors all 31 Studio scripts byte-for-byte)
+- **Current Phase:** **Phase 4 — Stage 1: Leaderboard Foundation & Persistence (Complete on `phase4-stage1`; review corrections `cdff109`/`3a3913e` pushed); Stage 2: Crystal Kingdom Time Trials (Complete on `phase4-stage2`, reviewed corrections applied)**
+- **Branch State:** `phase4-stage2` was created from `phase4-stage1`; `phase4-stage1`, `phase3-recovery`, PR #1, and `main` are unchanged and unmerged. **No Roblox publish performed.**
 
 ---
 

@@ -40,10 +40,18 @@
 - [x] Architecture/documentation updated: `GAME_ARCHITECTURE.md` (data flow, schema v3 lease protocol, leaderboard consistency boundary, traffic controls), `DEVELOPMENT_STATUS.md` (verification results, limits, handoff), `README.md`, `TODO.md`
 - [x] Standalone tests 76/76 (preview 30, cloud 15, spacing 4, remote 8, DataService 19), `luau-compile` 29/29, Studio compile 29/29, `src/` ↔ `Place1.rbxl` parity 29/29, local preview live playtest (Stage 1 review corrections: 23 new tests covering leave/final-save consistency, in-flight write boundary, exact lease deadlines, and atomic expired-lease rejection)
 - [ ] Published cloud `DataStore`/`OrderedDataStore` verification (pending explicit publish approval)
-### Remaining Stages (not started)
-- [ ] Stage 2: Crystal Kingdom time-trial race mode, prompt-arms-start timing, invalid-run rules, replayable PB recording, `RECORDS` nav/UI
-- [ ] Later stages: Group exploration & shared Guardian encounters
-- [ ] Later stages: Optional party support (`Player.PartyId` / `SocialService`)
+### Stage 2: Crystal Kingdom Time Trials (COMPLETE on `phase4-stage2`, review corrections pushed)
+- [x] `TimeTrialService` — server-authoritative time-trial system: state machine (Idle→Armed→Running→Completed/Cancelled), start gate with ProximityPrompt arming, server-authoritative timer via `os.clock()`, 3 checkpoints with 3D bounds validation (halfWidth=6, halfHeight=13) and forward-direction crossing check, finish gate requiring all 3 checkpoints completed, personal-best persistence via `DataService.SavePlayer` with safe rollback on failed/uncertain save, leaderboard submission via `LeaderboardService.SyncFromData` only after confirmed save, `IsWritable` guard for read-only/blocked/expired sessions
+- [x] `TimeTrialController` — client UI: start prompt interaction, timer HUD, checkpoint indicators, finish overlay, Records panel with personal best/last run/global leaderboard
+- [x] `RemoteNames.luau` — added `RequestStartTrial` and `TrialState` remotes
+- **`Bootstrap.server.luau`** — initializes `TimeTrialService` after `DataService`/`LeaderboardService`
+- **`ClientBootstrap.client.luau`** — requires `TimeTrialController`, connects `TrialState` remote, binds Records callback
+- **`HUDController.luau`** — added `RECORDS` button to side rail; `BindRecordsCallback` to open Records panel
+- Standalone tests: 31/31 scripts compile; `src/` ↔ `Place1.rbxl` parity 31/31
+- [ ] Published cloud `DataStore`/`OrderedDataStore` verification (pending explicit publish approval)
+### Later Stages (not started)
+- [ ] Stage 3: Group exploration & shared Guardian encounters
+- [ ] Stage 4: Optional party support (`Player.PartyId` / `SocialService`)
 
 ## Phase 5: Expansion Dimensions (Reusable Architecture)
 - [ ] Dimension 2: Lava Abyss (Guardian: The Inferno Titan)
