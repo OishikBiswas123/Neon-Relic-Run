@@ -62,6 +62,7 @@ type TrialRun = {
 	nextCheckpointIndex: number,
 	startTime: number?,
 	finishTime: number?,
+	lastRunMs: number?,
 	lastMeaningfulPos: Vector3?,
 	lastMeaningfulTime: number?,
 }
@@ -120,6 +121,7 @@ local function pushTrialState(player: Player)
 		NextCheckpointIndex = run.nextCheckpointIndex,
 		StartTime = run.startTime,
 		FinishTime = run.finishTime,
+		LastRunMs = run.lastRunMs,
 		ElapsedMs = run.startTime and math.floor((os.clock() - run.startTime) * 1000) or nil,
 	})
 end
@@ -133,6 +135,58 @@ end
 --[[==========================================================================
 	Run lifecycle
 ==============================================================================]]
+
+local function armTrial(player: Player)
+	local run = getRun(player)
+	if run and run.state == "Running" then
+		return -- already running, ignore duplicate start
+	end
+
+	-- Validate player is near start gate before arming
+	local hrp = getHRP(player)
+	if not hrp then
+		return
+	end
+	local distToStart = (hrp.Position - START_GATE_CENTER).Magnitude
+	if distToStart > START_ARM_RADIUS then
+		return
+	end
+
+	-- Initialize or re-arm run
+	local now = os.clock()
+	if run then
+		run.state = "Armed"
+		run.nextCheckpointIndex = 1
+		run.startTime = nil
+		run.finishTime = nil
+		-- lastRunMs persists across re-arm; shows the last completed time
+		run.lastMeaningfulPos = hrp.Position
+		run.lastMeaningfulTime = now
+	else
+		runs[player.UserId] = {
+			state = "Armed",
+			nextCheckpointIndex = 1,
+			startTime = nil,
+			finishTime = nil,
+			lastRunMs = nil,
+			lastMeaningfulPos = hrp.Position,
+			lastMeaningfulTime = now,
+		}
+	end
+
+	local detector = detectors[player.UserId]
+	if not detector then
+		detectors[player.UserId] = {
+			armed = true,
+			crossed = false,
+		}
+	else
+		detector.armed = true
+		detector.crossed = false
+	end
+
+	pushTrialState(player)
+end
 
 local function cancelRun(player: Player, reason: string?)
 	local run = getRun(player)
@@ -195,8 +249,6 @@ local function validateStartCrossing(player: Player, prevPos: Vector3, currPos: 
 	run.state = "Running"
 	run.startTime = os.clock()
 	run.nextCheckpointIndex = 1
-	run.lastMeaningfulPos = currPos
-	run.lastMeaningfulTime = os.clock()
 
 	local detector = detectors[player.UserId]
 	if detector then
@@ -260,8 +312,6 @@ local function validateCheckpointCrossing(player: Player, prevPos: Vector3, curr
 
 	-- Valid checkpoint completion
 	run.nextCheckpointIndex = cpIndex + 1
-	run.lastMeaningfulPos = currPos
-	run.lastMeaningfulTime = os.clock()
 
 	local detector = detectors[player.UserId]
 	if detector then
@@ -320,8 +370,7 @@ local function validateFinishCrossing(player: Player, prevPos: Vector3, currPos:
 
 	run.state = "Completed"
 	run.finishTime = finishTime
-	run.lastMeaningfulPos = currPos
-	run.lastMeaningfulTime = finishTime
+	run.lastRunMs = elapsedMs
 
 	local detector = detectors[player.UserId]
 	if detector then
@@ -395,25 +444,20 @@ end
 
 local function validateMovement(player: Player, currPos: Vector3, now: number): boolean
 	local run = getRun(player)
-	if not run or run.state ~= "Running" then
-		return true -- not running, no movement check needed
+	if not run or (run.state ~= "Armed" and run.state ~= "Running") then
+		return true -- not in a trial, no movement check needed
 	end
 
 	local lastPos = run.lastMeaningfulPos
 	local lastTime = run.lastMeaningfulTime
 
 	if not lastPos or not lastTime then
-		run.lastMeaningfulPos = currPos
-		run.lastMeaningfulTime = now
-		return true
+		return true -- baseline will be set in Heartbeat loop
 	end
 
 	local delta = currPos - lastPos
 	if delta.Magnitude <= POSITION_CHANGE_THRESHOLD then
-		-- No meaningful movement; do not update timestamp (preserves
-		-- true elapsed time since last meaningful sample across
-		-- replication stalls)
-		return true
+		return true -- no meaningful movement
 	end
 
 	local elapsed = now - lastTime
@@ -425,8 +469,6 @@ local function validateMovement(player: Player, currPos: Vector3, now: number): 
 		return false
 	end
 
-	run.lastMeaningfulPos = currPos
-	run.lastMeaningfulTime = now
 	return true
 end
 
@@ -459,7 +501,14 @@ local function startHeartbeatLoop()
 				continue
 			end
 
-			-- Movement validation (cancels trial on implausible movement)
+			-- Save the genuine previous position before any baseline updates.
+			-- validateMovement no longer mutates the baseline, so prevPos is
+			-- the position from the previous meaningful sample.
+			local prevPos = run.lastMeaningfulPos
+
+			-- Movement validation (does NOT update baseline).
+			-- Cancels the trial on implausible movement without corrupting
+			-- the crossing detector's previous position.
 			if not validateMovement(player, currPos, now) then
 				continue
 			end
@@ -469,17 +518,13 @@ local function startHeartbeatLoop()
 				continue
 			end
 
+			-- Run crossing detectors with the genuine previous position.
+			-- prevPos may be nil on the first sample; detectors handle nil.
 			if run.state == "Armed" then
-				-- Check for valid start plane crossing
-				local prevPos = run.lastMeaningfulPos
 				if prevPos then
 					validateStartCrossing(player, prevPos, currPos)
 				end
-				run.lastMeaningfulPos = currPos
-				run.lastMeaningfulTime = now
 			elseif run.state == "Running" then
-				-- Check checkpoint crossings
-				local prevPos = run.lastMeaningfulPos
 				if prevPos then
 					validateCheckpointCrossing(player, prevPos, currPos)
 				end
@@ -488,7 +533,19 @@ local function startHeartbeatLoop()
 				if run.nextCheckpointIndex > #CHECKPOINTS and prevPos then
 					validateFinishCrossing(player, prevPos, currPos)
 				end
+			end
 
+			-- Update the movement baseline only after all detection is done,
+			-- and only when meaningful movement occurred. Repeated stationary
+			-- samples preserve the previous timestamp so elapsed time
+			-- accumulates correctly across replication stalls.
+			if prevPos then
+				local delta = currPos - prevPos
+				if delta.Magnitude > POSITION_CHANGE_THRESHOLD then
+					run.lastMeaningfulPos = currPos
+					run.lastMeaningfulTime = now
+				end
+			else
 				run.lastMeaningfulPos = currPos
 				run.lastMeaningfulTime = now
 			end
@@ -558,6 +615,9 @@ local function createGateVisual(center: Vector3, name: string, color: Color3)
 	prompt.HoldDuration = 0.5
 	prompt.MaxActivationDistance = START_ARM_RADIUS
 	prompt.RequiresLineOfSight = false
+	prompt.Triggered:Connect(function(triggeringPlayer: Player)
+		armTrial(triggeringPlayer)
+	end)
 	prompt.Parent = leftPost
 end
 
@@ -618,54 +678,7 @@ function TimeTrialService.Init(remotes)
 		if not SecurityService.Allow(player, "TimeTrialStart", 4) then
 			return
 		end
-
-		local run = getRun(player)
-		if run and run.state == "Running" then
-			return -- already running, ignore duplicate start
-		end
-
-		-- Validate player is near start gate before arming
-		local hrp = getHRP(player)
-		if not hrp then
-			return
-		end
-		local distToStart = (hrp.Position - START_GATE_CENTER).Magnitude
-		if distToStart > START_ARM_RADIUS then
-			return
-		end
-
-		-- Initialize or re-arm run
-		local now = os.clock()
-		if run then
-			run.state = "Armed"
-			run.nextCheckpointIndex = 1
-			run.startTime = nil
-			run.finishTime = nil
-			run.lastMeaningfulPos = hrp.Position
-			run.lastMeaningfulTime = now
-		else
-			runs[player.UserId] = {
-				state = "Armed",
-				nextCheckpointIndex = 1,
-				startTime = nil,
-				finishTime = nil,
-				lastMeaningfulPos = hrp.Position,
-				lastMeaningfulTime = now,
-			}
-		end
-
-		local detector = detectors[player.UserId]
-		if not detector then
-			detectors[player.UserId] = {
-				armed = true,
-				crossed = false,
-			}
-		else
-			detector.armed = true
-			detector.crossed = false
-		end
-
-		pushTrialState(player)
+		armTrial(player)
 	end)
 
 	-- Player leaving: clean up run state

@@ -1,4 +1,4 @@
-﻿--!strict
+--!strict
 -- TimeTrialController.luau
 -- Client-side time-trial experience for Crystal Kingdom.
 -- Handles trial state UI, timer display, checkpoint progress,
@@ -37,6 +37,7 @@ local recordsLeaderboardFrame: Frame? = nil
 local currentState: string = "Idle"
 local elapsedStartTime: number? = nil
 local lastCheckpointIndex: number = 1
+local lastRunMs: number? = nil
 
 --[[==========================================================================
 	UI helpers
@@ -189,7 +190,7 @@ local function updateTrialUI(state: string, elapsedMs: number?, nextCP: number)
 	local statusColor = Theme.Colors.MutedText
 	if state == "Armed" then
 		statusText = "ARMED"
-\t\tstatusColor = Theme.Colors.Gold
+		statusColor = Theme.Colors.Gold
 	elseif state == "Running" then
 		statusText = "RUNNING"
 		statusColor = Theme.Colors.Green
@@ -417,6 +418,7 @@ function TimeTrialController.OnTrialState(state: any)
 	local trialState = state.State
 	local elapsedMs = state.ElapsedMs
 	local nextCP = state.NextCheckpointIndex
+	lastRunMs = state.LastRunMs
 
 	updateTrialUI(trialState, elapsedMs, nextCP)
 
@@ -470,7 +472,7 @@ function TimeTrialController.ShowRecordsPanel(show: boolean)
 				return
 			end
 			local personalBest = nil
-			local lastRun = nil
+			local lastRun = lastRunMs
 			-- Read personal best from player attribute
 			local pbAttr = localPlayer:GetAttribute("BestCrystalTimeMs")
 			if typeof(pbAttr) == "number" and pbAttr > 0 then
