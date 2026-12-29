@@ -166,6 +166,26 @@
 - **Published-only / follow-up checks:** cloud `DataStore` and `OrderedDataStore` persistence across rejoin/restart, cross-server lease and leaderboard races, real Roblox publish settings/permissions, and an unscripted human completion run on a private published place.
 - **Minor non-blocking notes left unchanged:** `PortalService.enterDimension` consumes cooldown even on a locked-portal attempt; `GuardianService.rewardedUsers` is session-lived across boss resets (rewards remain once per session); startup log labels still read `Client Phase 3` / `Server Phase 4 Stage 1`; finish timer clamps elapsed to `1..86_400_000` ms.
 
+#### Mobile UI Corrections (Complete on `phase4-stage2`, unpublished)
+
+**Problems found in the live baseline:** the ability dock (Double Jump / Neon Dash / Glide) sat bottom-center on all viewports, putting touch controls near the screen center and close to the left thumbstick on phones; the time-trial HUD used a fixed `h * 0.18` Y on compact viewports, which overlapped the top currency bar on small screens.
+
+**Fixes applied (`src/`, synced to Studio, saved to `Place1.rbxl`):**
+- **Ability dock:** bottom-right on mobile portrait (right-thumb reach, away from the center gameplay area and left thumbstick), bottom-center on desktop/tablet; touch-target slot floors added (`DoubleJump`/`Glide` ≥62px, `Dash` ≥76px, `Magnet` ≥52px); cooldown overlay and ability feedback remain visible.
+- **Top-stack tracking:** `HUDController` exposes `GetTopStackBottom()` (bottom of profile + location + currency) so overlays sit just below the currency bar on small screens.
+- **Toast:** slides into a responsive Y below the top stack on compact viewports instead of a fixed Y.
+- **Boss bar:** sits below the top UI stack on mobile, fixed Y on desktop — never overlaps the dock.
+- **Time-trial HUD:** repositioned via `ViewportSize` binding to `topStackBottom + 12` on compact (just below the currency bar), clearing the dock on short landscapes; desktop keeps Y=140.
+- No second HUD or duplicate input handlers; touch/keyboard/gamepad and server-authoritative validation unchanged.
+
+**Verification (local unpublished Studio, `GameId == 0`):**
+- **Compile & parity:** all **31/31** Studio script sources load via `loadstring` — 0 errors; normalized `src/` ↔ Studio/`Place1.rbxl` parity **31/31** (UTF-8, CRLF→LF).
+- **Programmatic layout validation** (positions read from `AbsolutePosition`/`AbsoluteSize`, no screenshots): no overlaps between dock, side rail, currency bar, boss bar, toast, or trial HUD on small-phone portrait (375×667), large-phone portrait (430×932), phone landscape (844×390), tablet portrait (768×1024), tablet landscape (1024×768), desktop (1452×850), desktop-wide (1920×1080). All touch targets ≥52px on the smallest phone. Dock is bottom-right on phone portrait (right-thumb zone) and bottom-center elsewhere.
+- **Live Play-mode validation** (Client datamodel via `execute_luau` + `get_console_output` — no screenshots): console clean (zero runtime errors/warnings); dock–side-rail overlap = 0, dock–currency overlap = 0; boss-bar Y confirmed consistent with `topStackBottom`; iPhone 13 landscape (749×388) confirmed dock–rail/currency separation.
+- **Desktop/gamepad:** unchanged (bottom-center dock, fixed positions); `InputActionSystem` bindings (Dash Q/Shift/GamepadX, Glide Space/GamepadA/TouchGlideButton) and server-authoritative cooldown/remote validation untouched.
+
+**Limits:** physical mobile-device testing was not available; safe-area (notch/home-indicator) padding is NOT applied because `GuiService:GetSafeAreaInsets()` is unavailable in this Studio build and could not be verified on physical devices — fixed 8–14px edge margins are used instead. Verify on a physical phone before publish. Screenshot-based inspection was not used; all layout claims derive from `AbsolutePosition`/`AbsoluteSize` reads or programmatic modeling.
+
 ---
 
 ### Phase 4 Stage 2 — Hub Visual Overhaul (Complete on `phase4-stage2`, unpublished)

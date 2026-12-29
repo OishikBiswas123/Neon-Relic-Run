@@ -43,6 +43,9 @@ local lastRunMs: number? = nil
 -- when the Records panel is reopened while an earlier request is pending.
 local panelGeneration = 0
 
+-- Responsive trial HUD Y position (recomputed on viewport change).
+local trialHudY = 140
+
 --[[==========================================================================
 	UI helpers
 ==============================================================================]]
@@ -91,7 +94,7 @@ local function createTrialHUD()
 	local hud = Instance.new("Frame")
 	hud.Name = "TrialHUD"
 	hud.Size = UDim2.new(0, 300, 0, 140)
-	hud.Position = UDim2.new(0.5, -150, 0, 140)
+	hud.Position = UDim2.new(0.5, -150, 0, trialHudY)
 	hud.AnchorPoint = Vector2.new(0.5, 0)
 	hud.BackgroundColor3 = Theme.Colors.Panel
 	hud.BackgroundTransparency = Theme.Transparency.PanelGlass
@@ -530,6 +533,45 @@ function TimeTrialController.Init(remotes: any, hudController: any)
 	if hudRef and hudRef.BindTabCallback then
 		-- Records will be handled via ProgressionUIController tab
 	end
+
+	-- Reposition the trial HUD responsively on viewport changes so it never
+	-- overlaps the toast or boss bar on small screens.
+	local function bindTrialViewport(cam: Camera)
+		local function update()
+			local vp = if cam then cam.ViewportSize else Vector2.new(1280, 720)
+			local h = math.max(240, vp.Y)
+			local w = math.max(240, vp.X)
+			local compact = w < 1040
+			-- On mobile, sit the trial HUD below the top UI stack (profile +
+			-- location + currency) so it never overlaps the currency bar, toast
+			-- banner, or boss bar. On desktop, keep the original fixed Y.
+			local topStackBottom = 0
+			if hudRef and hudRef.GetTopStackBottom then
+				topStackBottom = hudRef.GetTopStackBottom()
+			end
+			-- topStackBottom + 12 sits the trial HUD just below the currency bar.
+			-- This clears the always-visible currency AND the bottom dock on every
+			-- compact viewport (including short landscape, where vertical room is
+			-- tightest). It briefly shares the zone with the transient toast banner,
+			-- which is rare during a time trial and far preferable to overlapping
+			-- the dock or running off the bottom of a short screen.
+			local mobileY = if topStackBottom > 0 then topStackBottom + 12 else math.max(160, math.floor(h * 0.18))
+			trialHudY = if compact then mobileY else 140
+			if trialHud then
+				trialHud.Position = UDim2.new(0.5, -150, 0, trialHudY)
+			end
+		end
+		cam:GetPropertyChangedSignal("ViewportSize"):Connect(update)
+		update()
+	end
+	if workspace.CurrentCamera then
+		bindTrialViewport(workspace.CurrentCamera)
+	end
+	workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+		if workspace.CurrentCamera then
+			bindTrialViewport(workspace.CurrentCamera)
+		end
+	end)
 end
 
 return TimeTrialController

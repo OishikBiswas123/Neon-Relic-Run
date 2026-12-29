@@ -52,6 +52,8 @@ local onGlideHoldChanged: ((boolean) -> ())? = nil
 local isShortViewport = false
 local sideRailRef: Frame? = nil
 local bossFrameRef: Frame? = nil
+local topStackBottom = 0   -- Bottom Y of the top UI stack (profile + location + currency), for responsive overlay placement
+local toastVisibleY = 62   -- Visible Y position of the toast banner, set by applyResponsiveLayout
 
 local function updateAbilityHud()
 	if magnetStatusLabel then
@@ -148,6 +150,11 @@ local function updateDashKeyLabel()
 	end
 end
 
+local isCompact = false
+local function compactViewport(): boolean
+	return isCompact
+end
+
 local function showModal(title: string, body: string)
 	if not infoModal or not infoModalTitle or not infoModalBody then
 		return
@@ -173,17 +180,20 @@ function HUDController.ShowToast(message: string, kind: string?)
 	toastStroke.Color = accent
 	toastLabel.Text = message
 	toastFrame.Visible = true
-	toastFrame.Position = UDim2.new(0.5, 0, 0, -64)
+	-- Start above the screen, then slide into the responsive visible Y position.
+	local startY = if compactViewport() then topStackBottom + toastFrame.Size.Y.Offset + 12 else -64
+	toastFrame.Position = UDim2.new(0.5, 0, 0, startY)
 	TweenService:Create(toastFrame, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-		Position = UDim2.new(0.5, 0, 0, 62),
+		Position = UDim2.new(0.5, 0, 0, toastVisibleY),
 	}):Play()
 
 	task.delay(3.4, function()
 		if toastToken ~= myToken or not toastFrame then
 			return
 		end
+		local hideY = if compactViewport() then topStackBottom + toastFrame.Size.Y.Offset + 12 else -70
 		local tw = TweenService:Create(toastFrame, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
-			Position = UDim2.new(0.5, 0, 0, -70),
+			Position = UDim2.new(0.5, 0, 0, hideY),
 		})
 		tw:Play()
 		tw.Completed:Wait()
@@ -273,6 +283,10 @@ end
 
 function HUDController.GetScreenGui(): ScreenGui?
 	return screenGui
+end
+
+function HUDController.GetTopStackBottom(): number
+	return topStackBottom
 end
 
 function HUDController.SetBossState(visible: boolean, name: string, hp: number, maxHp: number)
@@ -1007,6 +1021,7 @@ function HUDController.Init()
 		local compact = w < 1040
 		local short = h < 520
 		local margin = if compact then 12 else 18
+		isCompact = compact
 
 		local profileW = math.min(290, w - margin * 2)
 		local profileH = if short then 74 else 82
@@ -1086,6 +1101,17 @@ function HUDController.Init()
 			end
 		end
 
+		-- Remember the bottom of the top UI stack so overlays (toast, boss bar)
+		-- can be placed just below it on small screens without overlapping.
+		local currBottom
+		if compact or short then
+			currBottom = currContainer.Position.Y.Offset + currContainer.Size.Y.Offset
+		else
+			currBottom = 14 + 36
+		end
+		topStackBottom = currBottom
+		toastVisibleY = if compact then topStackBottom + 12 else 62
+
 		-- Navigation rail: horizontal top-right on short landscape, vertical left otherwise.
 		if short and w >= 560 then
 			local navW = math.clamp(w - profileW - margin * 3, 210, 430)
@@ -1120,32 +1146,54 @@ function HUDController.Init()
 			end
 		end
 
-		-- Ability dock: scale slot widths down on phones so all controls fit.
+		-- Ability dock: bottom-right on mobile portrait (right-thumb reach, away from
+		-- center gameplay area and left thumbstick), bottom-center on desktop/tablet.
+		local isMobilePortrait = compact and h > w
 		local dockW = math.min(470, w - margin * 2)
-		dock.Size = UDim2.fromOffset(dockW, 70)
-		dock.Position = UDim2.new(0.5, 0, 1, -(if short then 8 else 14))
-		if compact then
+		local dockH = 70
+		if isMobilePortrait then
+			dock.AnchorPoint = Vector2.new(1, 1)
+			dock.Position = UDim2.new(1, -margin, 1, -(if short then 8 else 14))
+			dock.Size = UDim2.fromOffset(math.min(300, w - margin * 2), dockH)
 			dockLayout.Padding = UDim.new(0, 6)
-			local inner = dockW - 18
-			local wDj = math.floor(inner * 0.22)
-			local wDash = math.floor(inner * 0.30)
-			local wMag = math.floor(inner * 0.22)
+			local inner = dock.Size.X.Offset - 12
+			local wDj = math.floor(inner * 0.26)
+			local wDash = math.floor(inner * 0.36)
+			local wMag = math.floor(inner * 0.18)
 			local wGlide = inner - wDj - wDash - wMag
-			djSlot.Size = UDim2.fromOffset(wDj, 54)
-			dashBtn.Size = UDim2.fromOffset(wDash, 54)
-			mSlot.Size = UDim2.fromOffset(wMag, 54)
-			gSlot.Size = UDim2.fromOffset(wGlide, 54)
+			djSlot.Size = UDim2.fromOffset(math.max(wDj, 62), 54)
+			dashBtn.Size = UDim2.fromOffset(math.max(wDash, 76), 54)
+			mSlot.Size = UDim2.fromOffset(math.max(wMag, 52), 54)
+			gSlot.Size = UDim2.fromOffset(math.max(wGlide, 62), 54)
 		else
-			dockLayout.Padding = UDim.new(0, 10)
-			djSlot.Size = UDim2.fromOffset(86, 56)
-			dashBtn.Size = UDim2.fromOffset(108, 56)
-			mSlot.Size = UDim2.fromOffset(78, 56)
-			gSlot.Size = UDim2.fromOffset(88, 56)
+			dock.AnchorPoint = Vector2.new(0.5, 1)
+			dock.Position = UDim2.new(0.5, 0, 1, -(if short then 8 else 14))
+			dock.Size = UDim2.fromOffset(dockW, dockH)
+			if compact then
+				dockLayout.Padding = UDim.new(0, 6)
+				local inner = dockW - 18
+				local wDj = math.floor(inner * 0.22)
+				local wDash = math.floor(inner * 0.30)
+				local wMag = math.floor(inner * 0.22)
+				local wGlide = inner - wDj - wDash - wMag
+				djSlot.Size = UDim2.fromOffset(wDj, 54)
+				dashBtn.Size = UDim2.fromOffset(wDash, 54)
+				mSlot.Size = UDim2.fromOffset(wMag, 54)
+				gSlot.Size = UDim2.fromOffset(wGlide, 54)
+			else
+				dockLayout.Padding = UDim.new(0, 10)
+				djSlot.Size = UDim2.fromOffset(86, 56)
+				dashBtn.Size = UDim2.fromOffset(108, 56)
+				mSlot.Size = UDim2.fromOffset(78, 56)
+				gSlot.Size = UDim2.fromOffset(88, 56)
+			end
 		end
 
 		-- Other overlays fit within small viewports too.
 		toast.Size = UDim2.fromOffset(math.min(420, w - margin * 2), 46)
 		bf.Size = UDim2.fromOffset(math.min(440, w - margin * 2), 62)
+		-- Boss bar sits below the top UI stack on mobile, at fixed Y on desktop.
+		bf.Position = UDim2.new(0.5, 0, 0, if compact then topStackBottom + 70 else 114)
 		modal.Size = UDim2.fromOffset(math.min(440, w - margin * 2), math.min(310, h - 110))
 		transitionTitle.TextSize = if compact then 24 else 34
 		transitionSub.TextSize = if compact then 13 else 15
