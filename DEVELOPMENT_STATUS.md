@@ -3,8 +3,8 @@
 - **Last Updated:** 2026-12-29
 - **Project Folder:** `C:\Users\msi\Desktop\NeonRelicRun`
 - **GitHub Backup:** `https://github.com/OishikBiswas123/Neon-Relic-Run.git`
-- **Place File:** `Place1.rbxl` (saved locally after audit sync; Studio Edit and saved place match all 31 `src/` scripts 31/31 after normalization — UTF-8, LF line endings, no BOM)
-- **Current Phase:** **Phase 4 — Stage 1: Leaderboard Foundation & Persistence (Complete on `phase4-stage1`; review corrections `cdff109`/`3a3913e` pushed); Stage 2: Crystal Kingdom Time Trials (Complete on `phase4-stage2`; local private-publication audit fixes applied on top of `f35f49b` and verified in unpublished Studio Play mode — cloud/published checks remain)**
+- **Place File:** `Place1.rbxl` (saved locally after the hub visual overhaul; Studio Edit and saved place match all 31 `src/` scripts 31/31 after normalization — UTF-8, LF line endings, no BOM)
+- **Current Phase:** **Phase 4 — Stage 1: Leaderboard Foundation & Persistence (Complete on `phase4-stage1`; review corrections `cdff109`/`3a3913e` pushed); Stage 2: Crystal Kingdom Time Trials (Complete on `phase4-stage2`; local private-publication audit fixes and the hub visual overhaul applied, verified in unpublished Studio Edit + Play mode — cloud/published checks remain)**
 - **Branch State:** `phase4-stage2` was created from `phase4-stage1`; `phase4-stage1`, `phase3-recovery`, PR #1, and `main` are unchanged and unmerged. **No Roblox publish performed.**
 
 ---
@@ -168,11 +168,26 @@
 
 ---
 
-### Phase 4 Stage 2 — Skybox & Horizon Fix (Complete on `phase4-stage2`)
-- **Root cause of flat-blue void below horizon:** All 6 `Sky` skybox faces used invalid asset IDs (`rbxassetid://156455871-156455876`) that did not render, plus `SkyboxDn` had no stars. The lower half of the viewport showed a dark blue void.
-- **Fix applied:** All 6 skybox faces replaced with valid Roblox starry textures (`rbxassetid://142770311` Bk, `142770312` Dn, `142770313` Ft, `142770314` Lf, `142770315` Rt, `142770316` Up). `SkyboxDn` now renders stars below the horizon — no more dark void.
-- **Atmosphere/Fog brightened:** Density 0.08→0.15, Haze 0.5→0.8, FogColor RGB(5,5,15)→RGB(20,25,45), FogEnd 900→1000, Brightness 3.0→3.5, Ambient/OutdoorAmbient lightened.
-- **Visible stars added (guaranteed render):** 60 Neon star parts above horizon, 8 blue nebula clouds above (Y=50-200), 8 blue nebula clouds below horizon (Y=-150 to -30) — blue/cyan clouds in both up and down directions.
-- **StarfieldOverlay in StarterGui:** 100 stars + 14 clouds (guaranteed visible in Play mode).
-- Floating-island design fully preserved — **no ground, floor, or surface added underneath the island.**
-- Verified in Studio Edit mode; source-to-Place1.rbxl parity maintained; no gameplay/layout changes.
+### Phase 4 Stage 2 — Hub Visual Overhaul (Complete on `phase4-stage2`, unpublished)
+
+#### Problems found in the live Studio baseline
+- Pitch-black/muddy hub: `ClockTime=0.35` with very low Ambient/OutdoorAmbient, a dark Atmosphere/Fog, a `MainDeck` at RGB(20,31,59) and an `InnerPlaza` made of dark reflective Glass.
+- 16 top-level solid Neon `Cloud_Up_1..8`/`Cloud_Dn_1..8` block parts around the hub plus 14 cloud `ImageLabel`s in `StarterGui.StarfieldOverlay` rendered as giant rectangular blue boxes in the sky.
+- All existing 3D star parts sat above Y=0 only, and the old `SkyboxDn` texture covered the lower half of the sky, so below the horizon read as a flat blue void with no stars.
+- Oversized bloom/glare: `Bloom` was `Intensity=0.42, Size=22, Threshold=0.96`, the core crystal light was `Brightness=3.5 / Range=60`, and saturated neon strips/portal lights blew out to white and washed out the deck.
+- The main island ended at radius 96 with no railing or outer wall, so players could walk/fall off the rim.
+
+#### Fixes applied (Studio Edit DataModel, saved to `Place1.rbxl`)
+- **Lighting & atmosphere:** `Brightness=2.2`, `ExposureCompensation=0.25`, `Ambient=(128,143,173)`, `OutdoorAmbient=(184,199,230)`, `ColorShift_Top=(128,153,217)`, `ColorShift_Bottom=(64,77,115)`, `EnvironmentDiffuseScale=1`, `EnvironmentSpecularScale=0.4`, `ClockTime=0.35`; `Atmosphere` set to `Density=0.05, Offset=0.05, Glare=0, Haze=0, Color=(20,32,70), Decay=(10,16,38)`; `FogColor=(28,42,82)`, `FogStart=700`, `FogEnd=2000`. `Bloom` reduced to `Intensity=0.14, Size=16, Threshold=1.35`; `ColorCorrection` is `Brightness=0.05, Contrast=0.04, Saturation=-0.06, TintColor=(255,250,242)`; `SunRays` and `DepthOfField` are disabled.
+- **Sky & stars (360°):** six starry skybox faces (`142770311`–`142770316`), `Sky.StarCount=5000`, and `SkyboxDn=""` so the downward face no longer hides below-horizon stars (the lower sky reads as dark space with stars, nebula and clouds). `Workspace.SkyDecor` holds **240** bright Neon star parts (136 below Y=0, 104 above). `StarterGui.StarfieldOverlay` keeps its **100** stars and now has **0** cloud labels (all 14 removed).
+- **Cloud boxes removed, soft neon clouds added:** destroyed all 16 `Cloud_*` block parts. `Workspace.AtmosphereClouds` now has **32** invisible anchors with soft `ParticleEmitter` puffs (24 around the horizon at elevation -0.55..0.45 rad, 8 deep under-island clusters; blue/violet/cyan/pink palettes, sizes 95–170, low `LightEmission=0.28`, `ZOffset=6`, no hard geometry). `Workspace.DustMotes` adds **10** drifting sparkle emitters around the hub. No cloud is a solid block/box.
+- **Hub readable & glare toned down:** `MainDeck` is opaque `SmoothPlastic` RGB(62,86,132) and `InnerPlaza` is opaque matte `SmoothPlastic` RGB(102,130,182) (`Reflectance=0.02`) so the plaza is readable immediately at spawn instead of glowing 1–2 s late through Glass/bloom. 91 dark navy non-Neon parts (station bases, portal frames/pads, spires, trims) were repainted to a lighter blue-slate palette. Hub neon (`DeckGlow*`, `EventGlow`) is desaturated/softened (opacity raised, event disc transparency 0.82), portal `PointLight`s lowered to `Brightness=1.6, Range=26`, and core crystal `PointLight` to `Brightness=1.3, Range=34`. Spawn ring/pad light and rail glow are softened.
+- **Bigger island + boundary + railing:** new `Workspace.Hub.HubExpansion` adds an `OuterDeck` cylinder of radius **134** (was 96; diameter 268, thickness 4, top Y≈-0.03 so it sits just under `MainDeck` without z-fighting) and an `OuterDeckUnder` rim, all aligned to Y=0. It contains 64 `SeamTrim` segments at r=96.2, neon rings at r=108/126, 24 radial inlays, **48** invisible `BoundaryBarrier` segments (26 high, CanCollide, CanTouch=false) forming a continuous perimeter, **48** low visible `PerimeterRail`/`PerimeterRailTop`/`PerimeterRailGlow` segments with **12** posts/caps, and **12** lamp posts at r=128.5 (`LampOrb` tinted RGB(140,205,255), `PointLight` `Brightness=1.2, Range=28`). Stations, portals, spawn, Event Arena (`EventPlaza` max radius 126), bridges and parkour pads were not moved; the layout change is purely additive exterior deck, railing and collision.
+- Gameplay scripts, remotes, HUD, balance and dimension content were not modified.
+
+#### Verification (local unpublished Studio, `GameId == 0`)
+- **Compile & parity:** Studio Edit `loadstring` compile **31/31**; normalized `src/` ↔ Studio/`Place1.rbxl` parity **31/31** (UTF-8, LF, no BOM). Only `Place1.rbxl` changed in git; no `src/` diffs.
+- **Edit-mode screenshots reviewed:** spawn view, high overview, below-island underside, low horizon, rim toward Event Arena, and railing close-up. Deck is bright and matte, station/portal/Event Arena labels are readable, no rectangular blue clouds are visible, stars and soft neon clouds appear above, at and below the horizon, and the expanded deck, rings, lamps and railing read cleanly.
+- **Play-mode check:** spawned normally at `(0, 4.3, 42)`; HUD, ability dock and all 6 side-nav buttons present; deck/plaza visible immediately (no late glow); `ProximityPrompt`s total 18 with all 6 portal prompts enabled at their original positions; zero runtime script errors (only the expected in-memory DataStore/leaderboard notices).
+- **Boundary tests (real keyboard input):** walking into the boundary for 2.5 s at 0°, 53° and 201° stopped at radial **131.98 / 131.99 / 131.86** while grounded on `SmoothPlastic`. With double jumps added at 0° and 53°, the character still ended at radial **131.99**, grounded and running — it could not jump over the 48-segment barrier.
+- **Limits:** cloud/published `DataStore`/`OrderedDataStore`, live Roblox moderation of the skybox, an unscripted human parkour/portal run, and multi-player visual/performance checks are still pending a private published test. No publish, merge or PR change was performed. Earlier skybox-only notes (60 stars, 16 solid nebula/cloud blocks, 14 overlay clouds) are superseded by this overhaul.

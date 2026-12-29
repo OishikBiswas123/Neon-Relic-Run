@@ -51,15 +51,20 @@ StarterPlayer
         └── CollectibleVFXController  # Per-player collectible hiding & pickup VFX
 
 StarterGui
-└── MainHUD                 # Responsive Neon Futuristic HUD (mobile, tablet, desktop)
+├── MainHUD                 # Responsive Neon Futuristic HUD (mobile, tablet, desktop)
+└── StarfieldOverlay        # 100 screen-space background stars (cloud labels removed in visual overhaul)
 
 Workspace
 ├── Hub                     # THE NEON SANCTUARY (Central Floating Island)
 │   ├── Island              # Main floating deck, architecture, bridges, trims
+│   ├── HubExpansion        # Outer deck ring (radius 134), seam/neon rings, railing, collision boundary, lamps
 │   ├── RelicCore           # Central animated energy monument
 │   ├── FloatingPlatforms   # Orbiting decorative & parkour warm-up platforms
 │   ├── Stations            # Upgrade, Pets, Museum, Quests, Leaderboard, Shop, Events
-│   └── SpawnLocation       # Sanctuary arrival pad
+│   └── SanctuarySpawn      # Sanctuary arrival pad (SpawnLocation)
+├── SkyDecor                # 240 Neon hero stars (136 below horizon, 104 above)
+├── AtmosphereClouds        # 32 particle cloud emitters around the horizon & under the hub (soft puffs)
+├── DustMotes               # 10 drifting sparkle emitters around the hub
 ├── Portals                 # 6 Dimension Portals (1 unlocked: Crystal Kingdom; 5 locked)
 ├── Dimensions              # Phase 2+ playable world folders (Crystal Kingdom first)
 ├── Collectibles            # Server-spawned Relic Fragments & Dimension Shards (Phase 2+)
@@ -82,7 +87,7 @@ Workspace
 
 ## 3. Phase 1 Milestone Scope
 
-- **The Neon Sanctuary** built directly in `Workspace.Hub` with atmospheric dark lighting (`#05060B`–`#0B0E18`), glowing cyan/blue/purple/pink trims, central animated Relic Core, floating islands/platforms, and particle ambiance.
+- **The Neon Sanctuary** built directly in `Workspace.Hub` with bright cool-blue night lighting (`Brightness=2.2`, `ExposureCompensation=0.25`, `Ambient=(128,143,173)`, `OutdoorAmbient=(184,199,230)`, gentle `Atmosphere`, soft `Bloom` `0.14/16/1.35`), matte blue-slate deck surfaces, muted cyan/violet/pink neon trims, the central animated Relic Core, a 360° starfield with soft particle clouds and dust, expanded outer deck with railing, lamp posts and a collision boundary, floating islands/platforms, and particle ambiance.
 - **6 Dimensional Portals** arranged around the Sanctuary:
   - **Crystal Kingdom** — Unlocked, glowing cyan/blue vortex, interactive entry & transition test destination (Sanctuary arrival overlook / Crystal Kingdom Preview Gate until Phase 2 map is built).
   - **Lava Abyss, Skyfall Islands, Cyberpunk City, Shadow Temple, Frozen Galaxy** — Clearly marked locked portals showing their unlock requirement.
@@ -200,11 +205,22 @@ Workspace
 - Unpublished Play-mode audit (`GameId == 0`, in-memory preview fallback) verified clean startup, double-jump/dash HUD clicks, 6-button side rail layout, `WalkSpeedStat` live sync, and a scripted anchored start→checkpoints→finish trial run with PB `6234 ms`, frozen `0:06.23` Completed timer, and auto-opened Records panel populated from the preview leaderboard.
 - Cloud `DataStore`/`OrderedDataStore` persistence, cross-server behavior, and an unscripted human parkour run remain private published-place checks. Details and remaining notes are in `DEVELOPMENT_STATUS.md`.
 
-### Skybox & Horizon (Visual Polish)
-- **Root cause of flat-blue void below horizon:** All 6 `Sky` skybox faces used invalid asset IDs (`rbxassetid://156455871-156455876`) that did not render, plus `SkyboxDn` had no stars.
-- **Fix:** All 6 skybox faces replaced with valid Roblox starry textures (`rbxassetid://142770311` Bk, `142770312` Dn, `142770313` Ft, `142770314` Lf, `142770315` Rt, `142770316` Up). `SkyboxDn` renders stars below the horizon — no more dark void.
-- **Atmosphere/Fog brightened:** Density 0.08→0.15, Haze 0.5→0.8, FogColor RGB(5,5,15)→RGB(20,25,45), FogEnd 900→1000, Brightness 3.0→3.5, Ambient RGB(30,40,80)→RGB(40,50,90), OutdoorAmbient RGB(40,55,100)→RGB(50,65,120).
-- **Visible stars:** 60 Neon star parts above horizon, 8 blue nebula clouds above (Y=50-200), 8 blue nebula clouds below horizon (Y=-150 to -30) — blue/cyan clouds in both up and down directions.
-- **StarfieldOverlay in StarterGui:** 100 stars + 14 clouds (guaranteed visible in Play mode).
-- Floating-island design fully preserved — **no ground, floor, or surface added underneath the island.**
-- Verified in Studio Edit mode; source-to-Place1.rbxl parity maintained; no gameplay/layout changes.
+### Hub Visual Overhaul (Phase 4 Stage 2, unpublished)
+
+**Root causes fixed:** dark night `ClockTime=0.35` with low Ambient/OutdoorAmbient and a dark Atmosphere/Fog; dark `MainDeck` and reflective Glass `InnerPlaza`; 16 solid Neon `Cloud_*` block parts and 14 cloud `ImageLabel`s in `StarfieldOverlay` rendering as blue boxes; all existing 3D stars above Y=0 only plus a lower `SkyboxDn` texture hiding the sky below the horizon; overdriven `Bloom` (`0.42/22/0.96`) and core/portal lights; and no rim protection beyond the radius-96 deck.
+
+**Environment (`Lighting`, saved in `Place1.rbxl`):**
+- `Brightness=2.2`, `ExposureCompensation=0.25`, `ClockTime=0.35`, `Ambient=(128,143,173)`, `OutdoorAmbient=(184,199,230)`, `ColorShift_Top=(128,153,217)`, `ColorShift_Bottom=(64,77,115)`, `EnvironmentDiffuseScale=1`, `EnvironmentSpecularScale=0.4`.
+- `Atmosphere`: `Density=0.05, Offset=0.05, Glare=0, Haze=0, Color=(20,32,70), Decay=(10,16,38)`; `FogColor=(28,42,82)`, `FogStart=700`, `FogEnd=2000`.
+- `Bloom`: `Intensity=0.14, Size=16, Threshold=1.35`; `ColorCorrection`: `Brightness=0.05, Contrast=0.04, Saturation=-0.06, TintColor=(255,250,242)`; `SunRays` and `DepthOfField` disabled.
+- `Sky`: starry faces `rbxassetid://142770311`–`142770316`, `StarCount=5000`, `SkyboxDn=""`. Below-horizon stars/clouds are world-space objects, not a downward sky texture, so the starfield is 360°.
+
+**World-space visuals (`Workspace`, no scripts added/changed):**
+- `SkyDecor`: 240 Neon star parts (136 below Y=0, 104 above).
+- `AtmosphereClouds`: 32 invisible particle anchors (24 horizon ring + 8 deep below-island) emitting soft colored smoke puffs (`smoke_main.dds`, `LightEmission=0.28`, `ZOffset=6`); no solid cloud geometry. All 16 `Cloud_*` blocks are gone.
+- `DustMotes`: 10 sparkle emitters around the hub (`sparkles_main.dds`, low rate/size). `StarfieldOverlay` keeps 100 screen-space stars with 0 cloud labels.
+- `Hub.Island`: `MainDeck` opaque `SmoothPlastic` RGB(62,86,132), `InnerPlaza` opaque `SmoothPlastic` RGB(102,130,182), `Reflectance=0.02`; `EventGlow`, `DeckGlow*` strips and spawn glow/light softened; core `PointLight` `Brightness=1.3, Range=34`. 91 dark structural non-Neon parts repainted to lighter blue-slate palette; portal `PointLight`s `Brightness=1.6, Range=26`.
+- `Hub.HubExpansion`: `OuterDeck` radius 134 (was 96; diameter 268, thickness 4, top Y≈-0.03) plus `OuterDeckUnder`, 64 `SeamTrim`, neon rings at r=108 (56 seg)/126 (64 seg), 24 `OuterRadialInlay`, 48 `BoundaryBarrier` (26 high, invisible, `CanCollide=true`, `CanTouch=false`), 48 each of `PerimeterRail`/`PerimeterRailTop`/`PerimeterRailGlow`, 12 `PerimeterPost`/`PerimeterPostCap`, and 12 lamp posts at r=128.5 (`LampOrb` RGB(140,205,255), `PointLight` `Brightness=1.2, Range=28`).
+- Stations, portals, spawn pad, Event Arena, parkour pads, remotes, scripts and gameplay values are untouched by the visual overhaul; `StarfieldOverlay` clouds were removed from `StarterGui` only.
+
+**Verification (local unpublished Studio, 2026-12-29):** Studio Edit `loadstring` compile **31/31**; normalized `src/` ↔ Studio/`Place1.rbxl` parity **31/31** (UTF-8, LF, no BOM; no `src/` diffs); Edit screenshots reviewed from spawn, overview, underside, low horizon, rim and railing; Play mode spawned at `(0, 4.3, 42)` with clean console (expected in-memory notices only), 18 enabled prompts (6 portal prompts intact), immediate readable deck/plaza; real keyboard boundary walks at 0°/53°/201° stopped at radial **131.98–131.99**, and double-jump attempts at 0°/53° also ended at radial **131.99** grounded on `SmoothPlastic`. `Place1.rbxl` saved. Private published-place checks (skybox rendering in live client, particle-cloud performance, multi-player view, unscripted traversal) remain pending. Earlier skybox-only notes (60 stars, 16 solid nebula/cloud blocks, 14 overlay clouds) are superseded.
