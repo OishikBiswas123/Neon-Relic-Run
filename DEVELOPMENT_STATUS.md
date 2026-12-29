@@ -1,10 +1,10 @@
 # Neon Relic Run: The Lost Dimensions — Development Status
 
-- **Last Updated:** 2026-12-28
+- **Last Updated:** 2026-12-29
 - **Project Folder:** `C:\Users\msi\Desktop\NeonRelicRun`
 - **GitHub Backup:** `https://github.com/OishikBiswas123/Neon-Relic-Run.git`
-- **Place File:** `Place1.rbxl` (saved locally; `src/` mirrors all 31 Studio scripts byte-for-byte)
-- **Current Phase:** **Phase 4 — Stage 1: Leaderboard Foundation & Persistence (Complete on `phase4-stage1`; review corrections `cdff109`/`3a3913e` pushed); Stage 2: Crystal Kingdom Time Trials (Complete on `phase4-stage2`, reviewed corrections applied)**
+- **Place File:** `Place1.rbxl` (saved locally after audit sync; Studio Edit and saved place match all 31 `src/` scripts 31/31 after normalization — UTF-8, LF line endings, no BOM)
+- **Current Phase:** **Phase 4 — Stage 1: Leaderboard Foundation & Persistence (Complete on `phase4-stage1`; review corrections `cdff109`/`3a3913e` pushed); Stage 2: Crystal Kingdom Time Trials (Complete on `phase4-stage2`; local private-publication audit fixes applied on top of `f35f49b` and verified in unpublished Studio Play mode — cloud/published checks remain)**
 - **Branch State:** `phase4-stage2` was created from `phase4-stage1`; `phase4-stage1`, `phase3-recovery`, PR #1, and `main` are unchanged and unmerged. **No Roblox publish performed.**
 
 ---
@@ -117,16 +117,16 @@
 - **Physical mid-air Glide flight** could not be automated in Studio command context (VirtualInputManager `SendKeyEvent` requires RobloxScript capability). The client `InputAction` (`Glide`) was verified live with `KeyboardSpace`, `GamepadA`, and `TouchGlideButton` bound to `MainHUD.AbilityDock.GlideSlot`; HUD states and server attribute unlock were verified. Perform a manual Space/Gamepad A/mobile hold-glide flight check in the next live playtest.
 - **Real UTC midnight rollover** was not waited out in real time; `EnsureDaily` and the 30s rollover loop were verified by code inspection and compile/runtime startup; a debug-session rollover check was not possible because Studio command-bar `require` creates a fresh module context outside the running server session.
 - **Phase 4 Stage 1 cloud OrderedDataStore verification is pending explicit publish approval.** The local unpublished place uses the preview memory store, so real cross-server `UpdateAsync` races, production OrderedDataStore tie ordering/quotas, and `GetSortedAsync` behavior against live Roblox cloud data were not exercised. Standalone cloud-mode tests cover the wrapper logic with fake stores only.
-- **BestCrystalTimeMs has no gameplay writer yet:** Stage 1 only adds the persisted/synced/validated field and leaderboard category. The timed Crystal Kingdom run course, prompt-arms-start timing, invalid-run rules, and PB recording belong to Stage 2 and were not started.
+- **BestCrystalTimeMs writer (Stage 2):** Stage 1 only added the persisted/synced/validated field and leaderboard category; Stage 2 (`TimeTrialService`, verified in the Stage 2 audit below) now implements the server-authoritative writer, PB save/rollback, and post-save leaderboard sync. Cloud persistence still requires a published place.
 - **Preview leaderboard data is in-memory only:** unpublished Studio preview values reset when the server session/playtest ends.
 
 ---
 
-## Next Milestone: Phase 4 — Multiplayer & Social (Stages 2–4 Not Started)
+## Next Milestone: Phase 4 — Multiplayer & Social (Stages 3–4 Not Started)
 - Stage 1 (complete on `phase4-stage1`, review corrections pushed, awaiting owner approval): leaderboard config/persistence foundation, scope-aware reads, preview fallback, tests/docs.
-- Stage 2 (not started): Crystal Kingdom time-trial run course/scope, prompt-arms-start timing, invalid-run handling, PB recording, and `RECORDS` UI/nav (separate approval before starting).
+- Stage 2 (complete on `phase4-stage2`; local audit fixes applied and verified in unpublished Studio Play mode, awaiting owner publication approval): Crystal Kingdom time-trial run course, prompt-armed start, checkpoint/finish validation, PB recording, preview leaderboard sync, and `RECORDS` UI/nav.
 - Later stages (not started): group exploration & shared Guardian encounters, optional party support (`Player.PartyId` / `SocialService`).
-- Cloud publish + live `OrderedDataStore` verification (requires separate explicit publish approval).
+- Cloud publish + live `DataStore`/`OrderedDataStore` verification (requires separate explicit publish approval).
 
 ## Phase 4 Stage 1 Handoff State
 - `phase4-stage1` was created from `phase3-recovery`; `phase3-recovery` and PR #1 are unchanged, unmerged, and untouched. `main` remains at the Phase 2 commit.
@@ -140,6 +140,31 @@
 - No publish, merge, branch deletion, or force-push was performed. No map/Workspace geometry was edited; `Place1.rbxl` changes are script sync only.
 - `src/` contains 29 mirrored Luau files matching `Place1.rbxl` 29/29 byte-for-byte; no credentials, temp tests, or generated artifacts are tracked in the repo.
 - **Not published to Roblox.** Remaining checks/limits: published-server cloud DataStore save/load and session-lease conflict test, live cloud OrderedDataStore behavior/quotas/tie ordering, bounded 8 s shutdown leaderboard drain under unusually slow cloud writes, manual keyboard/gamepad/touch mid-air Glide, real UTC midnight rollover, and Stage 2+ work.
+
+---
+
+## Phase 4 Stage 2 Handoff State & Local Audit Verification (2026-12-29)
+
+### Confirmed blockers found and fixed
+- **`src/StarterPlayer/StarterPlayerScripts/ClientBootstrap.client.luau`:** the `trialState.OnClientEvent:Connect` handler was indented inside the statement and missing its closing `)` — a syntax error that prevented `ClientBootstrap` from compiling/running in the stale saved place. Restored valid syntax and removed the UTF-8 BOM from the file.
+- **`src/StarterPlayer/StarterPlayerScripts/ClientControllers/MovementController.luau`:** `HUDController` binds the double-jump button to a callback that called an undefined local `triggerDoubleJump` (now `MovementController.TriggerDoubleJump`, exported on the module). Added `applyWalkSpeed()` reading the `WalkSpeedStat` attribute with `GameConfig.Movement.BaseWalkSpeed` fallback, used on character bind, and subscribed to `WalkSpeedStat` attribute changes so upgrade speed updates live.
+- **`src/StarterPlayer/StarterPlayerScripts/ClientControllers/HUDController.luau`:** the short-landscape horizontal nav rail sized every button as `0.2` width regardless of button count/padding, and the vertical rail hardcoded height for 5 buttons while there are 6. Both now compute from `#navButtonFrames` and layout gap/padding, so all 6 buttons fit without overlap.
+- **`src/ServerScriptService/ServerSystems/TimeTrialService.luau`:** `pushTrialState` computed `ElapsedMs` whenever `startTime` existed, so the Completed timer kept growing on the client. It now uses `run.lastRunMs` for `Completed`, computes live elapsed only for `Running`, and sends `nil` for `Armed`/`Cancelled`. Removed two redundant duplicate `pushTrialState` calls after PB handling (`Completed` is already pushed at finish; duplicate pushes could race client UI state).
+- **`src/StarterPlayer/StarterPlayerScripts/ClientControllers/TimeTrialController.luau`:** a local visibility-only `showRecordsPanel(show)` shadowed the exported full-fetch `TimeTrialController.ShowRecordsPanel`. Completion auto-open called the local shadow, leaving PB/Last Run/leaderboard stale or unpopulated until the player manually clicked RECORDS. Removed the shadow and routed completion auto-open to `TimeTrialController.ShowRecordsPanel(true)`, which shows the loading state, connects before requesting, and fetches `RequestLeaderboard("CrystalSpeedrun", "global")` with the generation guard.
+- **`Place1.rbxl` / live Studio Edit DataModel:** the saved place was stale versus `src/` (6 scripts mismatched/missing fixes: `ServerScriptService.Bootstrap`, `ServerScriptService.ServerSystems.TimeTrialService`, `StarterPlayer.StarterPlayerScripts.ClientBootstrap`, `HUDController`, `MovementController`, `TimeTrialController`). All 31 scripts were synced from normalized `src/` and the place was saved with Studio. `Place1.rbxl` binary delta now contains script sync (no Workspace/geometry edits by this audit).
+
+### Executed verification (local unpublished Studio, `GameId == 0`, preview fallback)
+- **Compile:** all **31/31** Studio script sources load via `loadstring` in Edit mode — **0 failures**.
+- **Source parity:** after saving, Studio Edit DataModel matches local `src/` **31/31** by normalized byte length + FNV-1a (UTF-8, CRLF→LF, BOM stripped). Exact all-script parity is 31/31; this replaces the earlier unverified 31/31 claim.
+- **Play-mode startup:** expected notices only (`[DataService] Local unpublished Studio place — using in-memory session storage...`, `[LeaderboardService] Local unpublished Studio place — leaderboard writes use in-memory preview data.`, `[NeonRelicRun] Time Trial Service initialized.`, server/client bootstrap logs); no runtime script errors or warnings.
+- **Controls / HUD:** vertical side rail showed all 6 buttons (`WORLDS`, `UPGRADES`, `MISSIONS`, `PETS`, `COLLECTION`, `RECORDS`) at x=18, size `134x38`, 47 px vertical pitch with no overlap; ability dock `DoubleJumpSlot`/`DashButton`/`GlideSlot` positioned (`517,675` `86x56`, `613,675` `108x56`, `819,675` `88x56`). GameplayInput `Dash` bindings: LeftShift/Q/GamepadX; runtime `Glide`: Space/GamepadA/`TouchGlideButton` (UIButton `GlideSlot`).
+- **Double Jump (HUD click):** with the anchored character airborne, clicking `DoubleJumpSlot` set vertical velocity `+56`, slot sublabel `AIR USED`, and created `JumpRingVFX`.
+- **Dash (HUD click):** clicking `DashButton` created `DashBurstVFX` and a `LinearVelocity` with `PlaneVelocity = (0, -80)`, and showed the slot cooldown overlay.
+- **WalkSpeedStat live sync:** setting the player attribute on the server `22 → 30 → 22` propagated to the client attribute and `Humanoid.WalkSpeed` `22 → 30 → 22` (restored to `22`).
+- **Time trial completion (scripted Play-mode traversal):** armed via `RequestStartTrial` at the start gate (HUD `ARMED`), then an anchored `HumanoidRootPart` was moved at ~65 studs/s along start gate → CP1 (`x=-8, z=-400`) → CP2 (`0, -510`) → CP3 (`0, -625`) → finish gate (`0, -700`). Result: `COMPLETED`, `Checkpoint: 3/3`, `BestCrystalTimeMs` attribute `6234`, Completed timer frozen at `0:06.23`, and the Records panel auto-opened ~1 s after completion and populated within 3 s from the preview leaderboard: `Personal Best: 0:06.23`, `Last Run: 0:06.23`, row `#1 Oishik_Biswas 0:06.23`. Zero console errors. (Two earlier Play sessions recorded 6231/6232 ms before the final Records auto-open fix.)
+- **Limits of this verification:** traversal was scripted/anchored rather than an unscripted parkour run; it validates server geometry/bounds/state/PB/UI/leaderboard-preview integration, not jump/obstacle difficulty. The 76/76 Stage 1 standalone Luau tests and full Phase 3 progression flows were not re-run this audit because no Luau CLI is installed on this machine; unchanged areas were code-audited, not re-certified. Trial cancellation paths (death/respawn, void fall, out-of-order checkpoint, implausible movement) and cloud `DataStore`/`OrderedDataStore` behavior were not exercised live.
+- **Published-only / follow-up checks:** cloud `DataStore` and `OrderedDataStore` persistence across rejoin/restart, cross-server lease and leaderboard races, real Roblox publish settings/permissions, and an unscripted human completion run on a private published place.
+- **Minor non-blocking notes left unchanged:** `PortalService.enterDimension` consumes cooldown even on a locked-portal attempt; `GuardianService.rewardedUsers` is session-lived across boss resets (rewards remain once per session); startup log labels still read `Client Phase 3` / `Server Phase 4 Stage 1`; finish timer clamps elapsed to `1..86_400_000` ms.
 
 ---
 

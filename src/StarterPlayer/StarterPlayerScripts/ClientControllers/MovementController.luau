@@ -197,7 +197,7 @@ function MovementController.TriggerDash()
 	end)
 end
 
-local function triggerDoubleJump()
+function MovementController.TriggerDoubleJump()
 	if not humanoid or not hrp or humanoid.Health <= 0 then
 		return
 	end
@@ -220,7 +220,15 @@ local function triggerDoubleJump()
 end
 
 local function onJumpRequest()
-	triggerDoubleJump()
+	MovementController.TriggerDoubleJump()
+end
+
+local function applyWalkSpeed()
+	if not humanoid then
+		return
+	end
+	local speedAttr = localPlayer:GetAttribute("WalkSpeedStat")
+	humanoid.WalkSpeed = if typeof(speedAttr) == "number" then speedAttr else GameConfig.Movement.BaseWalkSpeed
 end
 
 local function bindCharacter(character: Model)
@@ -237,7 +245,7 @@ local function bindCharacter(character: Model)
 		hudRef.SetDoubleJumpReady(true)
 	end
 	if humanoid then
-		humanoid.WalkSpeed = GameConfig.Movement.BaseWalkSpeed
+		applyWalkSpeed()
 		humanoid.UseJumpPower = false
 		humanoid.JumpHeight = GameConfig.Movement.BaseJumpHeight
 		humanoid.StateChanged:Connect(function(_, newState)
@@ -381,6 +389,7 @@ function MovementController.Init(remotes: Folder, hudController: any)
 	if localPlayer.Character then
 		bindCharacter(localPlayer.Character)
 	end
+	localPlayer:GetAttributeChangedSignal("WalkSpeedStat"):Connect(applyWalkSpeed)
 end
 
 return MovementController

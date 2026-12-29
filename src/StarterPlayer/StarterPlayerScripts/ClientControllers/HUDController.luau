@@ -1095,8 +1095,10 @@ function HUDController.Init()
 			sideLayout.FillDirection = Enum.FillDirection.Horizontal
 			sideLayout.Padding = UDim.new(0, 5)
 			sideLayout.HorizontalAlignment = Enum.HorizontalAlignment.Right
+			local navCount = math.max(1, #navButtonFrames)
+			local navPad = sideLayout.Padding.Offset
 			for _, btn in ipairs(navButtonFrames) do
-				btn.Size = UDim2.new(0.2, -4, 1, 0)
+				btn.Size = UDim2.new(1 / navCount, -(navPad * (navCount - 1)) / navCount, 1, 0)
 				btn.TextSize = 10
 				btn.TextScaled = true
 			end
@@ -1106,7 +1108,8 @@ function HUDController.Init()
 			local gap = if compact then 7 else 9
 			sideRail.AnchorPoint = Vector2.new(0, 0.5)
 			sideRail.Position = UDim2.new(0, margin, if short then 0.58 else 0.54, 0)
-			sideRail.Size = UDim2.fromOffset(railW, 5 * btnH + 4 * gap)
+			local navCount = math.max(1, #navButtonFrames)
+			sideRail.Size = UDim2.fromOffset(railW, navCount * btnH + (navCount - 1) * gap)
 			sideLayout.FillDirection = Enum.FillDirection.Vertical
 			sideLayout.Padding = UDim.new(0, gap)
 			sideLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left

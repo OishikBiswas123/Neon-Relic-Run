@@ -346,15 +346,6 @@ local function createRecordsPanel()
 	recordsPanel = panel
 end
 
-local function showRecordsPanel(show: boolean)
-	if not recordsPanel then
-		createRecordsPanel()
-	end
-	if recordsPanel then
-		recordsPanel.Visible = show
-	end
-end
-
 local function updateRecordsUI(personalBestMs: number?, lastRunMs: number?, entries: any?)
 	if not recordsPBLabel or not recordsLastLabel then
 		return
@@ -436,7 +427,7 @@ function TimeTrialController.OnTrialState(state: any)
 	if trialState == "Completed" then
 		task.delay(1.0, function()
 			if currentState == "Completed" then
-				showRecordsPanel(true)
+				TimeTrialController.ShowRecordsPanel(true)
 			end
 		end)
 	elseif trialState == "Cancelled" then

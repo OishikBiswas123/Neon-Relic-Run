@@ -116,13 +116,19 @@ local function pushTrialState(player: Player)
 	if not run then
 		return
 	end
+	local elapsedMs: number? = nil
+	if run.state == "Running" and run.startTime then
+		elapsedMs = math.floor((os.clock() - run.startTime) * 1000)
+	elseif run.state == "Completed" then
+		elapsedMs = run.lastRunMs
+	end
 	trialStateRemote:FireClient(player, {
 		State = run.state,
 		NextCheckpointIndex = run.nextCheckpointIndex,
 		StartTime = run.startTime,
 		FinishTime = run.finishTime,
 		LastRunMs = run.lastRunMs,
-		ElapsedMs = run.startTime and math.floor((os.clock() - run.startTime) * 1000) or nil,
+		ElapsedMs = elapsedMs,
 	})
 end
 
@@ -427,7 +433,6 @@ handlePersonalBest = function(player: Player, elapsedMs: number)
 		if notifyRemote then
 			notifyRemote:FireClient(player, "Time not better than personal best.", "info")
 		end
-		pushTrialState(player)
 		return
 	end
 
@@ -453,8 +458,6 @@ handlePersonalBest = function(player: Player, elapsedMs: number)
 			notifyRemote:FireClient(player, "Save outcome uncertain — time not recorded.", "warning")
 		end
 	end
-
-	pushTrialState(player)
 end
 
 --[[==========================================================================

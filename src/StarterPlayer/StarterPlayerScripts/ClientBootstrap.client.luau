@@ -1,4 +1,4 @@
-﻿--!strict
+--!strict
 -- ClientBootstrap.client.luau
 -- Single client entry point for NEON RELIC RUN: THE LOST DIMENSIONS.
 
@@ -70,9 +70,9 @@ openStationModal.OnClientEvent:Connect(function(tabName: string)
 end)
 
 local trialState = remotes:WaitForChild("TrialState") :: RemoteEvent
-	trialState.OnClientEvent:Connect(function(state: any)
-		TimeTrialController.OnTrialState(state)
-	end
+trialState.OnClientEvent:Connect(function(state: any)
+	TimeTrialController.OnTrialState(state)
+end)
 
 task.delay(1.1, function()
 	HUDController.ShowToast("Welcome to The Neon Sanctuary! Step into the Crystal Kingdom portal ahead.", "info")

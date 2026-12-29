@@ -190,6 +190,16 @@ Workspace
 - `RequestStartTrial` — client requests to arm a time-trial run
 - `TrialState` — server pushes trial state, elapsed time, checkpoint progress, final result
 
+### Client Records panel
+- `TimeTrialController.OnTrialState` auto-opens the Records panel 1 s after `Completed` via `TimeTrialController.ShowRecordsPanel(true)`.
+- `ShowRecordsPanel(true)` renders a loading state, connects `LeaderboardData` before firing `RequestLeaderboard("CrystalSpeedrun", "global")`, bumps a generation counter so stale responses are discarded, reads personal best from the `BestCrystalTimeMs` attribute, and displays last run plus up to 10 global entries.
+- `TimeTrialService.pushTrialState` sends `ElapsedMs` only while `Running` (live elapsed) and on `Completed` (`lastRunMs`), keeping the Completed timer frozen.
+
+### Local verification (2026-12-29)
+- Studio Edit `loadstring` compile **31/31**; normalized `src/` ↔ Studio/`Place1.rbxl` parity **31/31** (UTF-8, LF line endings, BOM stripped).
+- Unpublished Play-mode audit (`GameId == 0`, in-memory preview fallback) verified clean startup, double-jump/dash HUD clicks, 6-button side rail layout, `WalkSpeedStat` live sync, and a scripted anchored start→checkpoints→finish trial run with PB `6234 ms`, frozen `0:06.23` Completed timer, and auto-opened Records panel populated from the preview leaderboard.
+- Cloud `DataStore`/`OrderedDataStore` persistence, cross-server behavior, and an unscripted human parkour run remain private published-place checks. Details and remaining notes are in `DEVELOPMENT_STATUS.md`.
+
 ### Skybox & Horizon (Visual Polish)
 - **Root cause of flat-blue void below horizon:** All 6 `Sky` skybox faces used invalid asset IDs (`rbxassetid://156455871-156455876`) that did not render, plus `SkyboxDn` had no stars.
 - **Fix:** All 6 skybox faces replaced with valid Roblox starry textures (`rbxassetid://142770311` Bk, `142770312` Dn, `142770313` Ft, `142770314` Lf, `142770315` Rt, `142770316` Up). `SkyboxDn` renders stars below the horizon — no more dark void.
