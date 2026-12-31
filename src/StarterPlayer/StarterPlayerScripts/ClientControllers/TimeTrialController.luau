@@ -26,6 +26,8 @@ local trialStateRemote: RemoteEvent? = nil
 local trialHud: Frame? = nil
 local trialTimerLabel: TextLabel? = nil
 local trialStatusLabel: TextLabel? = nil
+local trialTitleLabel: TextLabel? = nil
+local trialCloseButton: TextButton? = nil
 local trialCheckpointLabels: { TextLabel } = {}
 local trialStartButton: TextButton? = nil
 
@@ -94,8 +96,8 @@ local function createTrialHUD()
 	local hud = Instance.new("Frame")
 	hud.Name = "TrialHUD"
 	hud.Size = UDim2.new(0, 300, 0, 140)
-	hud.Position = UDim2.new(0.5, -150, 0, trialHudY)
-	hud.AnchorPoint = Vector2.new(0.5, 0)
+	hud.Position = UDim2.new(0, 0, 0, trialHudY)
+	hud.AnchorPoint = Vector2.new(0, 0)
 	hud.BackgroundColor3 = Theme.Colors.Panel
 	hud.BackgroundTransparency = Theme.Transparency.PanelGlass
 	hud.Visible = false
@@ -115,6 +117,7 @@ local function createTrialHUD()
 	title.TextSize = 14
 	title.TextXAlignment = Enum.TextXAlignment.Left
 	title.Parent = hud
+	trialTitleLabel = title
 
 	local status = Instance.new("TextLabel")
 	status.Name = "Status"
@@ -171,8 +174,110 @@ local function createTrialHUD()
 	closeBtn.Activated:Connect(function()
 		hud.Visible = false
 	end)
+	trialCloseButton = closeBtn
 
 	trialHud = hud
+end
+
+local function applyTrialHudCompact(compact: boolean, height: number)
+	if not trialHud or not trialTitleLabel or not trialStatusLabel or not trialTimerLabel or not trialCloseButton then
+		return
+	end
+	local title = trialTitleLabel
+	local status = trialStatusLabel
+	local timer = trialTimerLabel
+	local checkpoint = trialCheckpointLabels[1]
+	local close = trialCloseButton
+	if compact and height < 56 then
+		-- Ultra-compact single-band layout for very short landscape screens.
+		title.Position = UDim2.new(0, 8, 0, 1)
+		title.Size = UDim2.new(0, 100, 0, 11)
+		title.TextSize = 9
+		status.Position = UDim2.new(0, 8, 0, 12)
+		status.Size = UDim2.new(0, 100, 0, 11)
+		status.TextSize = 9
+		if checkpoint then
+			checkpoint.Position = UDim2.new(0, 8, 0, 23)
+			checkpoint.Size = UDim2.new(0, 110, 0, 11)
+			checkpoint.TextSize = 9
+		end
+		timer.Position = UDim2.new(0, 110, 0, 3)
+		timer.Size = UDim2.new(1, -140, 0, 24)
+		timer.TextSize = 15
+		timer.TextXAlignment = Enum.TextXAlignment.Right
+		close.Position = UDim2.new(1, -22, 0, 2)
+		close.Size = UDim2.new(0, 16, 0, 16)
+		close.TextSize = 10
+	elseif compact then
+		title.Position = UDim2.new(0, 10, 0, 4)
+		title.Size = UDim2.new(0, 108, 0, 16)
+		title.TextSize = 11
+		status.Position = UDim2.new(0, 10, 0, 21)
+		status.Size = UDim2.new(0, 108, 0, 16)
+		status.TextSize = 10
+		if checkpoint then
+			checkpoint.Position = UDim2.new(0, 10, 0, 39)
+			checkpoint.Size = UDim2.new(0, 108, 0, 16)
+			checkpoint.TextSize = 10
+		end
+		timer.Position = UDim2.new(0, 120, 0, 14)
+		timer.Size = UDim2.new(1, -150, 0, 40)
+		timer.TextSize = 22
+		timer.TextXAlignment = Enum.TextXAlignment.Right
+		close.Position = UDim2.new(1, -28, 0, 4)
+		close.Size = UDim2.new(0, 22, 0, 22)
+		close.TextSize = 12
+	else
+		title.Position = UDim2.new(0, 10, 0, 8)
+		title.Size = UDim2.new(1, -20, 0, 24)
+		title.TextSize = 14
+		status.Position = UDim2.new(0, 10, 0, 34)
+		status.Size = UDim2.new(1, -20, 0, 20)
+		status.TextSize = 12
+		timer.Position = UDim2.new(0, 10, 0, 56)
+		timer.Size = UDim2.new(1, -20, 0, 32)
+		timer.TextSize = 28
+		timer.TextXAlignment = Enum.TextXAlignment.Center
+		if checkpoint then
+			checkpoint.Position = UDim2.new(0, 10, 0, 90)
+			checkpoint.Size = UDim2.new(1, -20, 0, 20)
+			checkpoint.TextSize = 11
+		end
+		close.Position = UDim2.new(1, -30, 0, 8)
+		close.Size = UDim2.new(0, 24, 0, 24)
+		close.TextSize = 14
+	end
+end
+
+local function applyTrialHudLayout()
+	if not trialHud then
+		return
+	end
+	if hudRef and hudRef.GetOverlayLayout then
+		local layout = hudRef.GetOverlayLayout()
+		if layout and layout.Trial then
+			local r = layout.Trial
+			trialHud.AnchorPoint = Vector2.new(0, 0)
+			trialHud.Size = UDim2.fromOffset(r.W, r.H)
+			trialHud.Position = UDim2.fromOffset(r.X, r.Y)
+			applyTrialHudCompact(layout.TrialCompact == true or r.H < 110, r.H)
+			return
+		end
+	end
+	local cam = workspace.CurrentCamera
+	local vp = if cam then cam.ViewportSize else Vector2.new(1280, 720)
+	local w = math.max(240, vp.X)
+	local h = math.max(240, vp.Y)
+	local compact = w < 1040
+	local top = 0
+	if hudRef and hudRef.GetTopStackBottom then
+		top = hudRef.GetTopStackBottom()
+	end
+	local y = if compact then (if top > 0 then top + 12 else math.max(160, math.floor(h * 0.18))) else 184
+	trialHud.AnchorPoint = Vector2.new(0, 0)
+	trialHud.Size = UDim2.fromOffset(math.min(300, w), 140)
+	trialHud.Position = UDim2.fromOffset(math.floor((w - math.min(300, w)) / 2), y)
+	applyTrialHudCompact(false, 140)
 end
 
 local function showTrialHUD(show: boolean)
@@ -180,6 +285,7 @@ local function showTrialHUD(show: boolean)
 		createTrialHUD()
 	end
 	if trialHud then
+		applyTrialHudLayout()
 		trialHud.Visible = show
 	end
 end
@@ -534,32 +640,17 @@ function TimeTrialController.Init(remotes: any, hudController: any)
 		-- Records will be handled via ProgressionUIController tab
 	end
 
-	-- Reposition the trial HUD responsively on viewport changes so it never
-	-- overlaps the toast or boss bar on small screens.
+	-- Reposition the trial HUD responsively on viewport changes using the shared
+	-- overlay layout from HUDController (never overlaps toast, boss bar, or dock).
 	local function bindTrialViewport(cam: Camera)
 		local function update()
 			local vp = if cam then cam.ViewportSize else Vector2.new(1280, 720)
 			local h = math.max(240, vp.Y)
 			local w = math.max(240, vp.X)
 			local compact = w < 1040
-			-- On mobile, sit the trial HUD below the top UI stack (profile +
-			-- location + currency) so it never overlaps the currency bar, toast
-			-- banner, or boss bar. On desktop, keep the original fixed Y.
-			local topStackBottom = 0
-			if hudRef and hudRef.GetTopStackBottom then
-				topStackBottom = hudRef.GetTopStackBottom()
-			end
-			-- topStackBottom + 12 sits the trial HUD just below the currency bar.
-			-- This clears the always-visible currency AND the bottom dock on every
-			-- compact viewport (including short landscape, where vertical room is
-			-- tightest). It briefly shares the zone with the transient toast banner,
-			-- which is rare during a time trial and far preferable to overlapping
-			-- the dock or running off the bottom of a short screen.
-			local mobileY = if topStackBottom > 0 then topStackBottom + 12 else math.max(160, math.floor(h * 0.18))
-			trialHudY = if compact then mobileY else 140
-			if trialHud then
-				trialHud.Position = UDim2.new(0.5, -150, 0, trialHudY)
-			end
+			local topStackBottom = if hudRef and hudRef.GetTopStackBottom then hudRef.GetTopStackBottom() else 0
+			trialHudY = if compact then (if topStackBottom > 0 then topStackBottom + 12 else math.max(160, math.floor(h * 0.18))) else 184
+			applyTrialHudLayout()
 		end
 		cam:GetPropertyChangedSignal("ViewportSize"):Connect(update)
 		update()

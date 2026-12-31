@@ -55,6 +55,131 @@ local bossFrameRef: Frame? = nil
 local topStackBottom = 0   -- Bottom Y of the top UI stack (profile + location + currency), for responsive overlay placement
 local toastVisibleY = 62   -- Visible Y position of the toast banner, set by applyResponsiveLayout
 
+type OverlayRect = { X: number, Y: number, W: number, H: number }
+type OverlayLayout = {
+	Compact: boolean,
+	ShortLandscape: boolean,
+	TopStackBottom: number,
+	DockTop: number,
+	Toast: OverlayRect,
+	Boss: OverlayRect,
+	Trial: OverlayRect,
+	TrialCompact: boolean,
+}
+
+-- Single source of truth for overlay placement. Toast, boss health bar and
+-- time-trial HUD are laid out together so they never overlap each other, the
+-- top UI stack, or the ability dock on compact / short-landscape viewports.
+local function computeOverlayLayout(w: number, h: number): OverlayLayout
+	local compact = w < 1040
+	local short = h < 520
+	local margin = if compact then 12 else 18
+	local profileW = math.min(290, w - margin * 2)
+	local profileH = if short then 74 else 82
+	if short and w >= 560 then
+		profileW = math.min(250, w - margin * 2)
+	end
+	local profileY = if short then 10 else 14
+	local locH = if short then 24 else 28
+	local stackBottom = profileY + profileH + 6 + locH + 6 + 32
+	local dockTop = h - (if short then 8 else 14) - 70
+	local shortLandscape = short and w > h
+
+	local toast: OverlayRect = { X = 0, Y = 0, W = 0, H = 46 }
+	local boss: OverlayRect = { X = 0, Y = 0, W = 0, H = 62 }
+	local trial: OverlayRect = { X = 0, Y = 0, W = 300, H = 140 }
+	local trialCompact = false
+
+	if shortLandscape then
+		-- Short landscape: toast slots under the horizontal top nav (top-right),
+		-- boss bar sits in a left column, trial HUD in a right column. This keeps
+		-- all three readable without touching the bottom-center ability dock.
+		local pRight = margin + profileW
+		local toastMaxW = math.max(160, w - margin - (pRight + 8))
+		local toastW = math.min(420, toastMaxW)
+		toast = { X = w - margin - toastW, Y = 50, W = toastW, H = 46 }
+		local trialW = math.min(300, w - margin * 2)
+		local trialX = w - margin - trialW
+		local leftColW = math.max(120, trialX - 8 - margin)
+		local bossW = math.min(440, leftColW)
+		local bandTop = stackBottom + 6
+		local bandBottom = dockTop - 6
+		local avail = math.max(36, bandBottom - bandTop)
+		local bossH = math.min(62, math.floor(avail))
+		boss = { X = margin, Y = bandTop, W = bossW, H = bossH }
+		local trialH = 140
+		if avail < 140 then
+			trialCompact = true
+			trialH = math.min(72, math.max(36, math.floor(avail)))
+		end
+		trial = { X = trialX, Y = bandTop, W = trialW, H = trialH }
+	elseif compact then
+		-- Compact portrait/tablet: vertical stack below the top UI stack.
+		-- On narrow portrait screens the vertical side rail occupies the left
+		-- edge, so overlays use the column to its right instead of covering it.
+		local useRightColumn = w < 716
+		local railW = 118
+		local colX = margin + railW + 8
+		local colW = w - margin - colX
+		local maxW = if useRightColumn then math.max(120, colW) else w - margin * 2
+		local function place(desiredW: number, y: number, h: number): OverlayRect
+			local rw = math.min(desiredW, maxW)
+			local x = if useRightColumn then colX + math.floor((math.max(120, colW) - rw) / 2) else math.floor((w - rw) / 2)
+			return { X = x, Y = y, W = rw, H = h }
+		end
+		local toastY = stackBottom + 8
+		local bossY = stackBottom + 62
+		local trialY = stackBottom + 132
+		local trialH = 140
+		local maxBottom = dockTop - 8
+		if trialY + trialH > maxBottom then
+			trialH = 72
+			trialCompact = true
+			if trialY + trialH > maxBottom then
+				trialY = math.max(stackBottom + 8, maxBottom - trialH)
+			end
+		end
+		toast = place(420, toastY, 46)
+		boss = place(440, bossY, 62)
+		trial = place(300, trialY, trialH)
+	else
+		-- Desktop: toast, then boss bar, then trial HUD below the boss bar.
+		local toastW = math.min(420, w - margin * 2)
+		local bossW = math.min(440, w - margin * 2)
+		toast = { X = math.floor((w - toastW) / 2), Y = 62, W = toastW, H = 46 }
+		boss = { X = math.floor((w - bossW) / 2), Y = 114, W = bossW, H = 62 }
+		trial = { X = math.floor((w - 300) / 2), Y = 184, W = 300, H = 140 }
+	end
+
+	return {
+		Compact = compact,
+		ShortLandscape = shortLandscape,
+		TopStackBottom = stackBottom,
+		DockTop = dockTop,
+		Toast = toast,
+		Boss = boss,
+		Trial = trial,
+		TrialCompact = trialCompact,
+	}
+end
+
+local function usableViewportSize(): Vector2
+	if screenGui then
+		local as = screenGui.AbsoluteSize
+		if as.X >= 240 and as.Y >= 240 then
+			return as
+		end
+	end
+	local cam = workspace.CurrentCamera
+	local vp = if cam then cam.ViewportSize else Vector2.new(1280, 720)
+	return Vector2.new(math.max(240, vp.X), math.max(240, vp.Y))
+end
+
+local function currentOverlayLayout(): OverlayLayout
+	local vp = usableViewportSize()
+	return computeOverlayLayout(math.max(240, vp.X), math.max(240, vp.Y))
+end
+
 local function updateAbilityHud()
 	if magnetStatusLabel then
 		local rawRadius = localPlayer:GetAttribute("MagnetRadius")
@@ -180,20 +305,24 @@ function HUDController.ShowToast(message: string, kind: string?)
 	toastStroke.Color = accent
 	toastLabel.Text = message
 	toastFrame.Visible = true
-	-- Start above the screen, then slide into the responsive visible Y position.
-	local startY = if compactViewport() then topStackBottom + toastFrame.Size.Y.Offset + 12 else -64
-	toastFrame.Position = UDim2.new(0.5, 0, 0, startY)
+	-- Slide into the shared overlay layout slot (never collides with boss bar or trial HUD).
+	local layout = currentOverlayLayout()
+	local rect = layout.Toast
+	-- Slide a few pixels down into the slot from just above it rather than
+	-- crossing the top stack, boss bar, or trial slot during enter/exit.
+	local startY = rect.Y - 6
+	toastFrame.Position = UDim2.new(0, rect.X, 0, startY)
 	TweenService:Create(toastFrame, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-		Position = UDim2.new(0.5, 0, 0, toastVisibleY),
+		Position = UDim2.new(0, rect.X, 0, rect.Y),
 	}):Play()
 
 	task.delay(3.4, function()
 		if toastToken ~= myToken or not toastFrame then
 			return
 		end
-		local hideY = if compactViewport() then topStackBottom + toastFrame.Size.Y.Offset + 12 else -70
+		local hideY = rect.Y - 6
 		local tw = TweenService:Create(toastFrame, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
-			Position = UDim2.new(0.5, 0, 0, hideY),
+			Position = UDim2.new(0, rect.X, 0, hideY),
 		})
 		tw:Play()
 		tw.Completed:Wait()
@@ -287,6 +416,10 @@ end
 
 function HUDController.GetTopStackBottom(): number
 	return topStackBottom
+end
+
+function HUDController.GetOverlayLayout(): OverlayLayout
+	return currentOverlayLayout()
 end
 
 function HUDController.SetBossState(visible: boolean, name: string, hp: number, maxHp: number)
@@ -832,8 +965,8 @@ function HUDController.Init()
 	local toast = Instance.new("Frame")
 	toast.Name = "ToastBanner"
 	toast.Size = UDim2.new(0, 420, 0, 46)
-	toast.AnchorPoint = Vector2.new(0.5, 0)
-	toast.Position = UDim2.new(0.5, 0, 0, -70)
+	toast.AnchorPoint = Vector2.new(0, 0)
+	toast.Position = UDim2.new(0, 0, 0, -70)
 	toast.BackgroundColor3 = Theme.Colors.Panel
 	toast.BackgroundTransparency = 0.08
 	toast.Visible = false
@@ -956,8 +1089,8 @@ function HUDController.Init()
 	local bf = Instance.new("Frame")
 	bf.Name = "BossHealthBar"
 	bf.Size = UDim2.new(0, 440, 0, 62)
-	bf.AnchorPoint = Vector2.new(0.5, 0)
-	bf.Position = UDim2.new(0.5, 0, 0, 114)
+	bf.AnchorPoint = Vector2.new(0, 0)
+	bf.Position = UDim2.new(0, 0, 0, 114)
 	bf.BackgroundColor3 = Theme.Colors.Panel
 	bf.BackgroundTransparency = 0.08
 	bf.Visible = false
@@ -1014,14 +1147,14 @@ function HUDController.Init()
 
 	-- === RESPONSIVE LAYOUT (no shrinking UIScale; real reflow for phones/tablets/desktop) ===
 	local function applyResponsiveLayout()
-		local cam = workspace.CurrentCamera
-		local vp = if cam then cam.ViewportSize else Vector2.new(1280, 720)
+		local vp = usableViewportSize()
 		local w = math.max(240, vp.X)
 		local h = math.max(240, vp.Y)
 		local compact = w < 1040
 		local short = h < 520
 		local margin = if compact then 12 else 18
 		isCompact = compact
+		local overlayLayout = computeOverlayLayout(w, h)
 
 		local profileW = math.min(290, w - margin * 2)
 		local profileH = if short then 74 else 82
@@ -1101,16 +1234,10 @@ function HUDController.Init()
 			end
 		end
 
-		-- Remember the bottom of the top UI stack so overlays (toast, boss bar)
-		-- can be placed just below it on small screens without overlapping.
-		local currBottom
-		if compact or short then
-			currBottom = currContainer.Position.Y.Offset + currContainer.Size.Y.Offset
-		else
-			currBottom = 14 + 36
-		end
-		topStackBottom = currBottom
-		toastVisibleY = if compact then topStackBottom + 12 else 62
+		-- Remember the bottom of the top UI stack so overlays (toast, boss bar,
+		-- trial HUD) share one non-overlapping layout computed above.
+		topStackBottom = overlayLayout.TopStackBottom
+		toastVisibleY = overlayLayout.Toast.Y
 
 		-- Navigation rail: horizontal top-right on short landscape, vertical left otherwise.
 		if short and w >= 560 then
@@ -1189,11 +1316,28 @@ function HUDController.Init()
 			end
 		end
 
-		-- Other overlays fit within small viewports too.
-		toast.Size = UDim2.fromOffset(math.min(420, w - margin * 2), 46)
-		bf.Size = UDim2.fromOffset(math.min(440, w - margin * 2), 62)
-		-- Boss bar sits below the top UI stack on mobile, at fixed Y on desktop.
-		bf.Position = UDim2.new(0.5, 0, 0, if compact then topStackBottom + 70 else 114)
+		-- Other overlays share the coordinated layout (no mutual overlap, clear of dock).
+		toast.AnchorPoint = Vector2.new(0, 0)
+		toast.Position = UDim2.new(0, overlayLayout.Toast.X, 0, overlayLayout.Toast.Y)
+		toast.Size = UDim2.fromOffset(overlayLayout.Toast.W, overlayLayout.Toast.H)
+		if toastLabel then
+			toastLabel.TextSize = if overlayLayout.Toast.W < 260 then 11 else 13
+		end
+		bf.AnchorPoint = Vector2.new(0, 0)
+		bf.Position = UDim2.new(0, overlayLayout.Boss.X, 0, overlayLayout.Boss.Y)
+		bf.Size = UDim2.fromOffset(overlayLayout.Boss.W, overlayLayout.Boss.H)
+		local narrowBoss = overlayLayout.Boss.W < 300
+		local compactBoss = overlayLayout.Boss.H < 58
+		local rowY = if compactBoss then 2 else 7
+		local rowH = if compactBoss then 18 else 22
+		bName.Position = UDim2.new(0, 14, 0, rowY)
+		bName.Size = if narrowBoss then UDim2.new(0.62, -12, 0, rowH) else UDim2.new(0.66, -12, 0, rowH)
+		bName.TextScaled = narrowBoss
+		bHpTxt.Position = UDim2.new(if narrowBoss then 0.62 else 0.66, 0, 0, rowY)
+		bHpTxt.Size = if narrowBoss then UDim2.new(0.38, -12, 0, rowH) else UDim2.new(0.34, -14, 0, rowH)
+		bHpTxt.TextScaled = narrowBoss
+		bBg.Position = UDim2.new(0, 14, 0, if compactBoss then 22 else 34)
+		bBg.Size = UDim2.new(1, -28, 0, if compactBoss then 12 else 16)
 		modal.Size = UDim2.fromOffset(math.min(440, w - margin * 2), math.min(310, h - 110))
 		transitionTitle.TextSize = if compact then 24 else 34
 		transitionSub.TextSize = if compact then 13 else 15
@@ -1201,6 +1345,7 @@ function HUDController.Init()
 
 	local function bindViewport(cam: Camera)
 		cam:GetPropertyChangedSignal("ViewportSize"):Connect(applyResponsiveLayout)
+		screenGui:GetPropertyChangedSignal("AbsoluteSize"):Connect(applyResponsiveLayout)
 		applyResponsiveLayout()
 	end
 	if workspace.CurrentCamera then
