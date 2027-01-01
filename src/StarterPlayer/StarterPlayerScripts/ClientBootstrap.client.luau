@@ -23,7 +23,7 @@ CollectibleVFXController.Init()
 HUDController.Init()
 local screenGui = HUDController.GetScreenGui()
 if screenGui then
-	ProgressionUIController.Init(screenGui, remotes)
+	ProgressionUIController.Init(screenGui, remotes, HUDController)
 	HUDController.BindTabCallback(function(tabName: string)
 		ProgressionUIController.OpenTab(tabName)
 	end)

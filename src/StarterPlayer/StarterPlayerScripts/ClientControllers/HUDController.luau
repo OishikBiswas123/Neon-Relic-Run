@@ -52,109 +52,346 @@ local onGlideHoldChanged: ((boolean) -> ())? = nil
 local isShortViewport = false
 local sideRailRef: Frame? = nil
 local bossFrameRef: Frame? = nil
-local topStackBottom = 0   -- Bottom Y of the top UI stack (profile + location + currency), for responsive overlay placement
+local topStackBottom = 0   -- Bottom Y of the top HUD band (profile + navigation + currencies)
 local toastVisibleY = 62   -- Visible Y position of the toast banner, set by applyResponsiveLayout
+local refreshResponsiveLayout: (() -> ())? = nil
 
-type OverlayRect = { X: number, Y: number, W: number, H: number }
-type OverlayLayout = {
+type HUDZone = { X: number, Y: number, W: number, H: number }
+type NavLayout = {
+	X: number, Y: number, W: number, H: number,
+	Grid: boolean, Columns: number, Rows: number,
+	ButtonW: number, ButtonH: number, Gap: number, FontSize: number,
+}
+type CurrencyLayout = {
+	X: number, Y: number, W: number, H: number,
+	Vertical: boolean, PillW: number, PillH: number, Gap: number, ShortLabel: boolean,
+}
+type DockLayout = {
+	X: number, Y: number, W: number, H: number,
+	Compact: boolean, SlotH: number, Gap: number,
+	SlotW: { number },
+}
+type HUDLayout = {
+	Mode: string,
 	Compact: boolean,
 	ShortLandscape: boolean,
+	TwoColumn: boolean,
+	Edge: number,
+	Safe: HUDZone,
+	Profile: HUDZone,
+	Nav: NavLayout,
+	Currency: CurrencyLayout,
+	Dock: DockLayout,
+	Panel: HUDZone,
+	OverlayTop: number,
+	OverlayBottom: number,
+	TopBandBottom: number,
 	TopStackBottom: number,
 	DockTop: number,
-	Toast: OverlayRect,
-	Boss: OverlayRect,
-	Trial: OverlayRect,
+	Toast: HUDZone,
+	Boss: HUDZone,
+	Trial: HUDZone,
 	TrialCompact: boolean,
 }
 
--- Single source of truth for overlay placement. Toast, boss health bar and
--- time-trial HUD are laid out together so they never overlap each other, the
--- top UI stack, or the ability dock on compact / short-landscape viewports.
-local function computeOverlayLayout(w: number, h: number): OverlayLayout
-	local compact = w < 1040
-	local short = h < 520
-	local margin = if compact then 12 else 18
-	local profileW = math.min(290, w - margin * 2)
-	local profileH = if short then 74 else 82
-	if short and w >= 560 then
-		profileW = math.min(250, w - margin * 2)
-	end
-	local profileY = if short then 10 else 14
-	local locH = if short then 24 else 28
-	local stackBottom = profileY + profileH + 6 + locH + 6 + 32
-	local dockTop = h - (if short then 8 else 14) - 70
-	local shortLandscape = short and w > h
+local layoutListeners: { () -> () } = {}
 
-	local toast: OverlayRect = { X = 0, Y = 0, W = 0, H = 46 }
-	local boss: OverlayRect = { X = 0, Y = 0, W = 0, H = 62 }
-	local trial: OverlayRect = { X = 0, Y = 0, W = 300, H = 140 }
+local function centerX(containerWidth: number, itemWidth: number): number
+	return math.floor((containerWidth - itemWidth) / 2)
+end
+
+-- Mobile ability dock slots shrink proportionally only when the screen is too
+-- narrow for the normal touch-friendly floors. Real phone widths keep the
+-- 62 / 78 / 54 / 64 px minimums.
+local function computeMobileSlots(usableSlot: number): { number }
+	local floors = { 62, 78, 54, 64 }
+	local floorSum = 258
+	local scaled = { floors[1], floors[2], floors[3], floors[4] }
+	if usableSlot < floorSum then
+		local s = usableSlot / floorSum
+		scaled[1] = math.max(20, math.floor(floors[1] * s))
+		scaled[2] = math.max(20, math.floor(floors[2] * s))
+		scaled[3] = math.max(20, math.floor(floors[3] * s))
+		scaled[4] = math.max(20, usableSlot - scaled[1] - scaled[2] - scaled[3])
+		local over = scaled[1] + scaled[2] + scaled[3] + scaled[4] - usableSlot
+		while over > 0 do
+			if scaled[1] > 20 then scaled[1] -= 1; over -= 1
+			elseif scaled[2] > 20 then scaled[2] -= 1; over -= 1
+			elseif scaled[3] > 20 then scaled[3] -= 1; over -= 1
+			else break end
+		end
+	end
+	local widths = {
+		math.max(scaled[1], math.floor(usableSlot * 0.24)),
+		math.max(scaled[2], math.floor(usableSlot * 0.33)),
+		math.max(scaled[3], math.floor(usableSlot * 0.19)),
+	}
+	widths[4] = usableSlot - widths[1] - widths[2] - widths[3]
+	if widths[4] < scaled[4] then
+		widths[4] = scaled[4]
+		local over = widths[1] + widths[2] + widths[3] + widths[4] - usableSlot
+		while over > 0 do
+			local reduced = false
+			for _, i in ipairs({ 2, 1, 3 }) do
+				if over > 0 and widths[i] > scaled[i] then
+					widths[i] -= 1
+					over -= 1
+					reduced = true
+				end
+			end
+			if not reduced then
+				break
+			end
+		end
+	end
+	return widths
+end
+
+-- Resolution-independent HUD layout. Every major HUD zone and every overlay
+-- rect is derived from the actual usable viewport (w, h). Layout modes are
+-- selected by size / aspect / orientation, never by device name.
+local function computeHUDLayout(w: number, h: number): HUDLayout
+	w = math.max(240, w)
+	h = math.max(240, h)
+
+	local desktop = w >= 960 and h >= 520
+	local narrowPortrait = (not desktop) and h > w and w < 560
+	local mode = if desktop then "desktop" elseif narrowPortrait then "portraitNarrow" else "compactWide"
+	local compact = not desktop
+	local short = h < 520
+	local edge = if desktop then 16 elseif short then 8 elseif narrowPortrait then 10 else 12
+	local bottomEdge = if desktop then 14 elseif short then 8 else 10
+
+	-- === BOTTOM: ability dock zone ===
+	local dockCompact = not desktop
+	local dockW: number
+	local dockH: number
+	local dockGap: number
+	local dockX: number
+	local dockY: number
+	local slotW: { number }
+	if desktop then
+		dockH = 70
+		dockW = math.min(470, w - edge * 2)
+		dockGap = 10
+		dockX = centerX(w, dockW)
+		dockY = h - bottomEdge - dockH
+		slotW = { 86, 108, 78, 88 }
+	else
+		dockH = if short then 58 else 60
+		dockW = math.min(324, w - edge * 2)
+		dockGap = 4
+		dockX = w - edge - dockW
+		dockY = h - bottomEdge - dockH
+		local slotAvail = math.max(120, dockW - 16 - dockGap * 3)
+		slotW = computeMobileSlots(slotAvail)
+	end
+	local dock: DockLayout = {
+		X = dockX, Y = dockY, W = dockW, H = dockH,
+		Compact = dockCompact, SlotH = if dockCompact then 50 else 56,
+		Gap = dockGap, SlotW = slotW,
+	}
+
+	-- === TOP BAND: profile, navigation, currencies ===
+	local profile: HUDZone
+	local nav: NavLayout
+	local currency: CurrencyLayout
+	local topBandBottom: number
+
+	if desktop then
+		local headerH = 64
+		local profileW = math.clamp(math.floor(w * 0.22), 240, 300)
+		profile = { X = edge, Y = edge, W = profileW, H = headerH }
+		local pillW = 114
+		local pillH = 32
+		local pillGap = 6
+		local clusterW = pillW * 3 + pillGap * 2
+		currency = {
+			X = w - edge - clusterW, Y = edge + math.floor((headerH - pillH) / 2),
+			W = clusterW, H = pillH, Vertical = false,
+			PillW = pillW, PillH = pillH, Gap = pillGap, ShortLabel = false,
+		}
+		local navGap = 4
+		local navH = 36
+		local navAvail = (w - edge - clusterW - 12) - (edge + profileW + 12)
+		local btnW = math.clamp(math.floor((navAvail - navGap * 5) / 6), 40, 74)
+		local navW = btnW * 6 + navGap * 5
+		nav = {
+			X = edge + profileW + 12 + math.floor((navAvail - navW) / 2),
+			Y = edge + math.floor((headerH - navH) / 2),
+			W = navW, H = navH, Grid = false, Columns = 6, Rows = 1,
+			ButtonW = btnW, ButtonH = navH, Gap = navGap, FontSize = 11,
+		}
+		topBandBottom = edge + headerH
+	elseif narrowPortrait then
+		local headerH = 64
+		local headerGap = 8
+		local clusterW = math.clamp(math.floor(w * 0.32), 96, 126)
+		local profileW = w - edge * 2 - headerGap - clusterW
+		profile = { X = edge, Y = edge, W = profileW, H = headerH }
+		local pillGap = 2
+		local pillH = math.floor((headerH - pillGap * 2) / 3)
+		local clusterH = pillH * 3 + pillGap * 2
+		currency = {
+			X = w - edge - clusterW, Y = edge, W = clusterW, H = clusterH,
+			Vertical = true, PillW = clusterW, PillH = pillH, Gap = pillGap, ShortLabel = false,
+		}
+		local navGap = 4
+		local btnH = 36
+		local cols = 3
+		local rows = 2
+		local navAreaW = w - edge * 2
+		local btnW = math.floor((navAreaW - navGap * (cols - 1)) / cols)
+		local gridW = btnW * cols + navGap * (cols - 1)
+		local gridH = btnH * rows + navGap * (rows - 1)
+		local navX = edge + math.floor((navAreaW - gridW) / 2)
+		local navY = edge + headerH + 5
+		nav = {
+			X = navX, Y = navY, W = gridW, H = gridH,
+			Grid = true, Columns = cols, Rows = rows,
+			ButtonW = btnW, ButtonH = btnH, Gap = navGap, FontSize = 11,
+		}
+		topBandBottom = navY + gridH
+	else
+		local headerH = if short then 44 else 50
+		local profileW = math.clamp(math.floor(w * 0.34), 180, 240)
+		profile = { X = edge, Y = edge, W = profileW, H = headerH }
+		local pillH = if short then 26 else 28
+		local pillGap = 4
+		local clusterW = math.min(270, math.max(198, math.floor(w * 0.36)))
+		local pillW = math.floor((clusterW - pillGap * 2) / 3)
+		local clusterWExact = pillW * 3 + pillGap * 2
+		currency = {
+			X = w - edge - clusterWExact, Y = edge + math.floor((headerH - pillH) / 2),
+			W = clusterWExact, H = pillH, Vertical = false,
+			PillW = pillW, PillH = pillH, Gap = pillGap, ShortLabel = pillW < 96,
+		}
+		local navGap = if short then 4 else 5
+		local navH = 36
+		local navW = math.min(w - edge * 2, 720)
+		local btnW = math.floor((navW - navGap * 5) / 6)
+		local totalW = btnW * 6 + navGap * 5
+		local navX = edge + math.floor((w - edge * 2 - totalW) / 2)
+		local navY = edge + headerH + (if short then 4 else 6)
+		nav = {
+			X = navX, Y = navY, W = totalW, H = navH,
+			Grid = false, Columns = 6, Rows = 1,
+			ButtonW = btnW, ButtonH = navH, Gap = navGap, FontSize = 11,
+		}
+		topBandBottom = navY + navH
+	end
+
+	-- === MIDDLE: gameplay overlay band between the top band and the dock ===
+	local overlayGap = if short then 6 else 8
+	local overlayTop = topBandBottom + overlayGap
+	local dockTop = dockY
+	local overlayBottom = math.max(overlayTop + 32, dockTop - overlayGap)
+	local avail = math.max(32, overlayBottom - overlayTop)
+	local twoColumn = false
+	local toast: HUDZone
+	local boss: HUDZone
+	local trial: HUDZone
 	local trialCompact = false
 
-	if shortLandscape then
-		-- Short landscape: toast slots under the horizontal top nav (top-right),
-		-- boss bar sits in a left column, trial HUD in a right column. This keeps
-		-- all three readable without touching the bottom-center ability dock.
-		local pRight = margin + profileW
-		local toastMaxW = math.max(160, w - margin - (pRight + 8))
-		local toastW = math.min(420, toastMaxW)
-		toast = { X = w - margin - toastW, Y = 50, W = toastW, H = 46 }
-		local trialW = math.min(300, w - margin * 2)
-		local trialX = w - margin - trialW
-		local leftColW = math.max(120, trialX - 8 - margin)
-		local bossW = math.min(440, leftColW)
-		local bandTop = stackBottom + 6
-		local bandBottom = dockTop - 6
-		local avail = math.max(36, bandBottom - bandTop)
-		local bossH = math.min(62, math.floor(avail))
-		boss = { X = margin, Y = bandTop, W = bossW, H = bossH }
+	if desktop then
+		local toastW = math.min(420, w - edge * 2)
+		local bossW = math.min(440, w - edge * 2)
+		local trialW = math.min(300, w - edge * 2)
+		local toastH = 42
+		local bossH = 56
+		toast = { X = centerX(w, toastW), Y = overlayTop, W = toastW, H = toastH }
+		boss = { X = centerX(w, bossW), Y = overlayTop + toastH + 6, W = bossW, H = bossH }
+		trial = { X = centerX(w, trialW), Y = overlayTop + toastH + 6 + bossH + 6, W = trialW, H = 140 }
+	elseif w > h then
+		-- Compact landscape: boss (with toast tucked underneath when visible)
+		-- in a left column, trial HUD in the right column. Gameplay stays clear
+		-- in the middle and the dock remains bottom-right.
+		twoColumn = true
+		local colGap = 8
+		local trialW = math.min(300, w - edge * 2)
+		local trialX = w - edge - trialW
+		local leftX = edge
+		local leftW = math.max(120, trialX - colGap - edge)
+		local bossW = math.min(440, leftW)
+		local toastW = math.min(420, leftW)
 		local trialH = 140
 		if avail < 140 then
 			trialCompact = true
-			trialH = math.min(72, math.max(36, math.floor(avail)))
-		end
-		trial = { X = trialX, Y = bandTop, W = trialW, H = trialH }
-	elseif compact then
-		-- Compact portrait/tablet: vertical stack below the top UI stack.
-		-- On narrow portrait screens the vertical side rail occupies the left
-		-- edge, so overlays use the column to its right instead of covering it.
-		local useRightColumn = w < 716
-		local railW = 118
-		local colX = margin + railW + 8
-		local colW = w - margin - colX
-		local maxW = if useRightColumn then math.max(120, colW) else w - margin * 2
-		local function place(desiredW: number, y: number, h: number): OverlayRect
-			local rw = math.min(desiredW, maxW)
-			local x = if useRightColumn then colX + math.floor((math.max(120, colW) - rw) / 2) else math.floor((w - rw) / 2)
-			return { X = x, Y = y, W = rw, H = h }
-		end
-		local toastY = stackBottom + 8
-		local bossY = stackBottom + 62
-		local trialY = stackBottom + 132
-		local trialH = 140
-		local maxBottom = dockTop - 8
-		if trialY + trialH > maxBottom then
-			trialH = 72
-			trialCompact = true
-			if trialY + trialH > maxBottom then
-				trialY = math.max(stackBottom + 8, maxBottom - trialH)
+			if avail >= 72 then
+				trialH = 72
+			elseif avail >= 56 then
+				trialH = math.floor(avail)
+			else
+				trialH = math.max(32, math.floor(avail))
 			end
 		end
-		toast = place(420, toastY, 46)
-		boss = place(440, bossY, 62)
-		trial = place(300, trialY, trialH)
+		local stackedGap = if avail >= 120 then 6 else 4
+		local baseBoss = math.clamp(math.floor(avail * 0.42), 32, 54)
+		local toastH = math.clamp(avail - baseBoss - stackedGap, 30, 42)
+		local bossH = math.clamp(avail - toastH - stackedGap, 32, 54)
+		while bossH + toastH + stackedGap > avail and toastH > 26 do
+			toastH -= 1
+		end
+		boss = { X = leftX, Y = overlayTop, W = bossW, H = bossH }
+		toast = { X = leftX, Y = overlayTop + bossH + stackedGap, W = toastW, H = toastH }
+		trial = { X = trialX, Y = overlayTop, W = trialW, H = trialH }
 	else
-		-- Desktop: toast, then boss bar, then trial HUD below the boss bar.
-		local toastW = math.min(420, w - margin * 2)
-		local bossW = math.min(440, w - margin * 2)
-		toast = { X = math.floor((w - toastW) / 2), Y = 62, W = toastW, H = 46 }
-		boss = { X = math.floor((w - bossW) / 2), Y = 114, W = bossW, H = 62 }
-		trial = { X = math.floor((w - 300) / 2), Y = 184, W = 300, H = 140 }
+		-- Compact portrait / tablet portrait: a single vertical overlay stack
+		-- below the complete top band and above the dock.
+		local maxW = w - edge * 2
+		local toastW = math.min(420, maxW)
+		local bossW = math.min(440, maxW)
+		local trialW = math.min(300, maxW)
+		local gapY = if avail >= 170 then 5 else 4
+		local toastH = if avail >= 170 then 42 elseif avail >= 120 then 38 else 34
+		local bossH = if avail >= 170 then 52 elseif avail >= 120 then 46 else 40
+		local fixed = toastH + bossH + gapY * 2
+		local availTrial = overlayBottom - (overlayTop + fixed)
+		local trialH = 140
+		if availTrial >= 140 then
+			trialH = 140
+		else
+			trialCompact = true
+			if availTrial >= 72 then
+				trialH = 72
+			elseif availTrial >= 56 then
+				trialH = math.floor(availTrial)
+			else
+				trialH = math.max(32, math.floor(availTrial))
+			end
+		end
+		toast = { X = centerX(w, toastW), Y = overlayTop, W = toastW, H = toastH }
+		boss = { X = centerX(w, bossW), Y = overlayTop + toastH + gapY, W = bossW, H = bossH }
+		trial = {
+			X = centerX(w, trialW),
+			Y = overlayTop + toastH + gapY + bossH + gapY,
+			W = trialW, H = trialH,
+		}
 	end
 
+	-- === MODALS / PANELS: fit inside the usable viewport ===
+	local panelW = math.max(160, math.min(560, w - edge * 2))
+	local panelH = math.max(160, math.min(410, h - edge * 2))
+	local panel: HUDZone = {
+		X = centerX(w, panelW), Y = centerX(h, panelH), W = panelW, H = panelH,
+	}
+
 	return {
+		Mode = mode,
 		Compact = compact,
-		ShortLandscape = shortLandscape,
-		TopStackBottom = stackBottom,
+		ShortLandscape = short and w > h,
+		TwoColumn = twoColumn,
+		Edge = edge,
+		Safe = { X = edge, Y = edge, W = w - edge * 2, H = h - edge * 2 },
+		Profile = profile,
+		Nav = nav,
+		Currency = currency,
+		Dock = dock,
+		Panel = panel,
+		OverlayTop = overlayTop,
+		OverlayBottom = overlayBottom,
+		TopBandBottom = topBandBottom,
+		TopStackBottom = topBandBottom,
 		DockTop = dockTop,
 		Toast = toast,
 		Boss = boss,
@@ -175,9 +412,18 @@ local function usableViewportSize(): Vector2
 	return Vector2.new(math.max(240, vp.X), math.max(240, vp.Y))
 end
 
-local function currentOverlayLayout(): OverlayLayout
+local function currentOverlayLayout(): HUDLayout
 	local vp = usableViewportSize()
-	return computeOverlayLayout(math.max(240, vp.X), math.max(240, vp.Y))
+	return computeHUDLayout(math.max(240, vp.X), math.max(240, vp.Y))
+end
+
+-- In compact landscape the toast sits under the boss bar when the boss bar is
+-- visible, and moves up into the same top-left slot when it is hidden.
+local function activeToastY(layout: HUDLayout): number
+	if layout.TwoColumn and (not bossFrame or not bossFrame.Visible) then
+		return layout.OverlayTop
+	end
+	return layout.Toast.Y
 end
 
 local function updateAbilityHud()
@@ -308,21 +554,24 @@ function HUDController.ShowToast(message: string, kind: string?)
 	-- Slide into the shared overlay layout slot (never collides with boss bar or trial HUD).
 	local layout = currentOverlayLayout()
 	local rect = layout.Toast
+	local targetY = activeToastY(layout)
 	-- Slide a few pixels down into the slot from just above it rather than
-	-- crossing the top stack, boss bar, or trial slot during enter/exit.
-	local startY = rect.Y - 6
+	-- crossing the top band, boss bar, or trial slot during enter/exit.
+	local startY = targetY - 6
 	toastFrame.Position = UDim2.new(0, rect.X, 0, startY)
 	TweenService:Create(toastFrame, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-		Position = UDim2.new(0, rect.X, 0, rect.Y),
+		Position = UDim2.new(0, rect.X, 0, targetY),
 	}):Play()
 
 	task.delay(3.4, function()
 		if toastToken ~= myToken or not toastFrame then
 			return
 		end
-		local hideY = rect.Y - 6
+		local hideLayout = currentOverlayLayout()
+		local hideRect = hideLayout.Toast
+		local hideY = activeToastY(hideLayout) - 6
 		local tw = TweenService:Create(toastFrame, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
-			Position = UDim2.new(0, rect.X, 0, hideY),
+			Position = UDim2.new(0, hideRect.X, 0, hideY),
 		})
 		tw:Play()
 		tw.Completed:Wait()
@@ -418,8 +667,35 @@ function HUDController.GetTopStackBottom(): number
 	return topStackBottom
 end
 
-function HUDController.GetOverlayLayout(): OverlayLayout
+function HUDController.GetOverlayLayout(): HUDLayout
 	return currentOverlayLayout()
+end
+
+-- Full HUD layout (top zones, dock, overlays and panel bounds). Consumers such
+-- as TimeTrialController and ProgressionUIController subscribe here instead of
+-- each maintaining their own independent viewport breakpoints.
+function HUDController.GetHUDLayout(): HUDLayout
+	return currentOverlayLayout()
+end
+
+function HUDController.GetPanelBounds(): HUDZone
+	return currentOverlayLayout().Panel
+end
+
+function HUDController.BindLayoutChanged(cb: () -> ()): () -> ()
+	table.insert(layoutListeners, cb)
+	local active = true
+	return function()
+		if not active then
+			return
+		end
+		active = false
+		for i = #layoutListeners, 1, -1 do
+			if layoutListeners[i] == cb then
+				table.remove(layoutListeners, i)
+			end
+		end
+	end
 end
 
 function HUDController.SetBossState(visible: boolean, name: string, hp: number, maxHp: number)
@@ -435,6 +711,10 @@ function HUDController.SetBossState(visible: boolean, name: string, hp: number, 
 		}):Play()
 		bossHPText.Text = string.format("%d / %d HP", math.max(0, math.floor(hp)), math.floor(maxHp))
 	end
+	-- In compact landscape the toast shares the left column with the boss bar.
+	if refreshResponsiveLayout then
+		refreshResponsiveLayout()
+	end
 end
 
 function HUDController.Init()
@@ -449,6 +729,12 @@ function HUDController.Init()
 	gui.ResetOnSpawn = false
 	gui.IgnoreGuiInset = false
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	-- Verified available in this Roblox build; CoreUISafeInsets keeps the HUD
+	-- inside the usable area below the topbar. Device notch insets are still
+	-- handled with the layout's edge padding fallback.
+	pcall(function()
+		gui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
+	end)
 	gui.Parent = playerGui
 	screenGui = gui
 
@@ -527,37 +813,45 @@ function HUDController.Init()
 	xpText.Position = UDim2.new(0, 78, 0, 54)
 	xpText.BackgroundTransparency = 1
 	xpText.Font = Theme.Fonts.Mono
-	xpText.Text = "XP 0 / 100"
+	xpText.Text = "XP 0/100"
 	xpText.TextColor3 = Theme.Colors.MutedText
-	xpText.TextSize = 11
+	xpText.TextSize = 9
 	xpText.TextXAlignment = Enum.TextXAlignment.Left
+	xpText.TextScaled = true
+	local xpTextConstraint = Instance.new("UITextSizeConstraint")
+	xpTextConstraint.MinTextSize = 7
+	xpTextConstraint.MaxTextSize = 9
+	xpTextConstraint.Parent = xpText
 	xpText.Parent = profileCard
 
-	-- Location pill under profile card
+	-- Location chip lives inside the profile card so the responsive top band
+	-- stays compact instead of stacking a separate pill underneath.
 	local locPill = Instance.new("Frame")
-	locPill.Size = UDim2.new(0, 290, 0, 28)
-	locPill.Position = UDim2.new(0, 18, 0, 104)
+	locPill.Name = "LocationPill"
+	locPill.Size = UDim2.new(0, 120, 0, 14)
+	locPill.Position = UDim2.new(0, 60, 0, 44)
 	locPill.BackgroundColor3 = Theme.Colors.SecondaryBackground
-	locPill.BackgroundTransparency = 0.2
-	locPill.Parent = gui
+	locPill.BackgroundTransparency = 0.3
+	locPill.Parent = profileCard
 	makeCorner(locPill, Theme.CornerRadius.Pill)
-	makeStroke(locPill, Theme.Colors.Purple, 1.2, 0.35)
+	makeStroke(locPill, Theme.Colors.Purple, 1, 0.4)
 
 	local locDot = Instance.new("Frame")
-	locDot.Size = UDim2.new(0, 8, 0, 8)
-	locDot.Position = UDim2.new(0, 12, 0.5, -4)
+	locDot.Size = UDim2.new(0, 6, 0, 6)
+	locDot.Position = UDim2.new(0, 5, 0.5, -3)
 	locDot.BackgroundColor3 = Theme.Colors.Cyan
 	locDot.Parent = locPill
 	makeCorner(locDot, Theme.CornerRadius.Pill)
 
 	local locLabel = Instance.new("TextLabel")
-	locLabel.Size = UDim2.new(1, -30, 1, 0)
-	locLabel.Position = UDim2.new(0, 26, 0, 0)
+	locLabel.Size = UDim2.new(1, -16, 1, 0)
+	locLabel.Position = UDim2.new(0, 13, 0, 0)
 	locLabel.BackgroundTransparency = 1
 	locLabel.Font = Theme.Fonts.Heading
 	locLabel.Text = "THE NEON SANCTUARY"
 	locLabel.TextColor3 = Theme.Colors.Cyan
-	locLabel.TextSize = 11
+	locLabel.TextSize = 8
+	locLabel.TextScaled = true
 	locLabel.TextXAlignment = Enum.TextXAlignment.Left
 	locLabel.Parent = locPill
 
@@ -625,7 +919,12 @@ function HUDController.Init()
 		val.Text = "0"
 		val.TextColor3 = Theme.Colors.White
 		val.TextSize = 15
+		val.TextScaled = true
 		val.TextXAlignment = Enum.TextXAlignment.Right
+		local valConstraint = Instance.new("UITextSizeConstraint")
+		valConstraint.MaxTextSize = 14
+		valConstraint.MinTextSize = 8
+		valConstraint.Parent = val
 		val.Parent = pill
 		currencyValues[spec.Attr] = val
 	end
@@ -636,7 +935,7 @@ function HUDController.Init()
 		local xp = localPlayer:GetAttribute("XP") or 0
 		local xpNext = localPlayer:GetAttribute("XPToNext") or 100
 		lvValue.Text = tostring(lv)
-		xpText.Text = string.format("XP %d / %d", xp, xpNext)
+		xpText.Text = string.format("XP %d/%d", xp, xpNext)
 		local ratio = math.clamp(xp / math.max(1, xpNext), 0.04, 1)
 		TweenService:Create(xpFill, TweenInfo.new(0.25), { Size = UDim2.fromScale(ratio, 1) }):Play()
 
@@ -661,19 +960,30 @@ function HUDController.Init()
 		localPlayer:GetAttributeChangedSignal(attr):Connect(refreshStats)
 	end
 
-	-- === LEFT SIDE RAIL: Navigation Buttons ===
+	-- === TOP NAVIGATION BAND: single horizontal row on wide layouts, 3x2 grid on narrow portrait ===
 	local sideRail = Instance.new("Frame")
 	sideRail.Name = "SideRail"
-	sideRail.Size = UDim2.new(0, 134, 0, 240)
-	sideRail.AnchorPoint = Vector2.new(0, 0.5)
-	sideRail.Position = UDim2.new(0, 20, 0.52, 0)
+	sideRail.Size = UDim2.new(0, 430, 0, 34)
+	sideRail.AnchorPoint = Vector2.new(0, 0)
+	sideRail.Position = UDim2.new(0, 12, 0, 12)
 	sideRail.BackgroundTransparency = 1
 	sideRail.Parent = gui
 	sideRailRef = sideRail
 
-	local sideLayout = Instance.new("UIListLayout")
-	sideLayout.Padding = UDim.new(0, 9)
-	sideLayout.Parent = sideRail
+	-- One UIGridLayout drives both responsive arrangements: a single 6-cell
+	-- row on wide/compact-landscape screens and a 3x2 grid on narrow portrait.
+	-- (UIGridLayout/UIListLayout have no Enabled property, so a single layout
+	-- with a dynamic FillDirectionMaxCells avoids stacked competing layouts.)
+	local sideGrid = Instance.new("UIGridLayout")
+	sideGrid.Name = "NavGrid"
+	sideGrid.SortOrder = Enum.SortOrder.LayoutOrder
+	sideGrid.FillDirection = Enum.FillDirection.Horizontal
+	sideGrid.FillDirectionMaxCells = 6
+	sideGrid.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	sideGrid.VerticalAlignment = Enum.VerticalAlignment.Center
+	sideGrid.CellSize = UDim2.fromOffset(66, 34)
+	sideGrid.CellPadding = UDim2.fromOffset(4, 4)
+	sideGrid.Parent = sideRail
 
 	local navButtonFrames: { TextButton } = {}
 
@@ -722,9 +1032,11 @@ function HUDController.Init()
 		},
 	}
 
-	for _, nav in ipairs(navButtons) do
+	for i, nav in ipairs(navButtons) do
 		local btn = Instance.new("TextButton")
-		btn.Size = UDim2.new(1, 0, 0, 38)
+		btn.Name = "Nav" .. nav.Label
+		btn.LayoutOrder = i
+		btn.Size = UDim2.new(0, 100, 0, 34)
 		btn.BackgroundColor3 = Theme.Colors.Panel
 		btn.BackgroundTransparency = Theme.Transparency.PanelGlass
 		btn.AutoButtonColor = true
@@ -1005,7 +1317,7 @@ function HUDController.Init()
 	infoModal = modal
 
 	local mTitle = Instance.new("TextLabel")
-	mTitle.Size = UDim2.new(1, -60, 0, 38)
+	mTitle.Size = UDim2.new(1, -74, 0, 38)
 	mTitle.Position = UDim2.new(0, 22, 0, 14)
 	mTitle.BackgroundTransparency = 1
 	mTitle.Font = Theme.Fonts.Heading
@@ -1018,8 +1330,8 @@ function HUDController.Init()
 	infoModalTitle = mTitle
 
 	local closeBtn = Instance.new("TextButton")
-	closeBtn.Size = UDim2.new(0, 32, 0, 32)
-	closeBtn.Position = UDim2.new(1, -44, 0, 16)
+	closeBtn.Size = UDim2.new(0, 36, 0, 36)
+	closeBtn.Position = UDim2.new(1, -48, 0, 16)
 	closeBtn.BackgroundColor3 = Theme.Colors.SecondaryBackground
 	closeBtn.Font = Theme.Fonts.Heading
 	closeBtn.Text = "X"
@@ -1145,209 +1457,209 @@ function HUDController.Init()
 	bGrad.Parent = bFill
 	bossHPFill = bFill
 
-	-- === RESPONSIVE LAYOUT (no shrinking UIScale; real reflow for phones/tablets/desktop) ===
+	-- === RESPONSIVE LAYOUT (no shrinking UIScale; real zone reflow for phones/tablets/desktop) ===
 	local function applyResponsiveLayout()
 		local vp = usableViewportSize()
 		local w = math.max(240, vp.X)
 		local h = math.max(240, vp.Y)
-		local compact = w < 1040
-		local short = h < 520
-		local margin = if compact then 12 else 18
-		isCompact = compact
-		local overlayLayout = computeOverlayLayout(w, h)
+		local layout = computeHUDLayout(w, h)
+		isCompact = layout.Compact
 
-		local profileW = math.min(290, w - margin * 2)
-		local profileH = if short then 74 else 82
-		if short and w >= 560 then
-			profileW = math.min(250, w - margin * 2)
+		-- --- Profile card: upper-left, compact on phones, location chip embedded ---
+		local p = layout.Profile
+		profileCard.AnchorPoint = Vector2.new(0, 0)
+		profileCard.Position = UDim2.fromOffset(p.X, p.Y)
+		profileCard.Size = UDim2.fromOffset(p.W, p.H)
+		local compactProfile = p.H <= 50
+		local badgeSize = math.clamp(p.H - 6, 34, 44)
+		local badgeX = if compactProfile then 6 else 8
+		local badgeY = math.floor((p.H - badgeSize) / 2)
+		lvBadge.AnchorPoint = Vector2.new(0, 0)
+		lvBadge.Position = UDim2.fromOffset(badgeX, badgeY)
+		lvBadge.Size = UDim2.fromOffset(badgeSize, badgeSize)
+		lvTitle.Size = UDim2.new(1, 0, 0, math.max(10, math.floor(badgeSize * 0.26)))
+		lvTitle.Position = UDim2.new(0, 0, 0, math.max(1, math.floor(badgeSize * 0.08)))
+		lvTitle.TextSize = if badgeSize <= 38 then 8 else 9
+		lvValue.Position = UDim2.new(0, 0, 0, math.floor(badgeSize * 0.34))
+		lvValue.Size = UDim2.new(1, 0, 0, math.floor(badgeSize * 0.56))
+		lvValue.TextSize = math.clamp(math.floor(badgeSize * 0.46), 14, 22)
+
+		local rightX = badgeX + badgeSize + 8
+		local rightW = math.max(60, p.W - rightX - (if compactProfile then 6 else 8))
+		local nameY = if compactProfile then 4 else 7
+		local nameH = if compactProfile then 15 else 18
+		nameLabel.Position = UDim2.fromOffset(rightX, nameY)
+		nameLabel.Size = UDim2.fromOffset(rightW, nameH)
+		nameLabel.TextSize = if compactProfile then 12 elseif p.W < 250 then 13 else 15
+		local xpBgH = if compactProfile then 7 else 8
+		local xpY = nameY + nameH + 1
+		xpBg.Position = UDim2.fromOffset(rightX, xpY)
+		xpBg.Size = UDim2.fromOffset(rightW, xpBgH)
+		local bottomY = xpY + xpBgH + 2
+		local bottomH = if compactProfile then 12 else 15
+		local locW = math.max(54, math.floor(rightW * 0.57))
+		locPill.Position = UDim2.fromOffset(rightX, bottomY)
+		locPill.Size = UDim2.fromOffset(locW, bottomH)
+		local dotSize = if compactProfile then 4 else 5
+		locDot.Size = UDim2.fromOffset(dotSize, dotSize)
+		locDot.Position = UDim2.new(0, 4, 0.5, -dotSize / 2)
+		locLabel.Position = UDim2.fromOffset(4 + dotSize + 3, 0)
+		locLabel.Size = UDim2.new(1, -(4 + dotSize + 3 + 3), 1, 0)
+		local xpW = math.max(24, rightW - locW - 4)
+		xpText.Position = UDim2.fromOffset(rightX + locW + 4, bottomY)
+		xpText.Size = UDim2.fromOffset(xpW, bottomH)
+		xpTextConstraint.MaxTextSize = if compactProfile then 8 else 9
+		xpText.TextSize = if compactProfile then 8 else 9
+
+		-- --- Currencies: compact top-right cluster (vertical on narrow portrait) ---
+		local c = layout.Currency
+		currContainer.AnchorPoint = Vector2.new(0, 0)
+		currContainer.Position = UDim2.fromOffset(c.X, c.Y)
+		currContainer.Size = UDim2.fromOffset(c.W, c.H)
+		currLayout.FillDirection = if c.Vertical then Enum.FillDirection.Vertical else Enum.FillDirection.Horizontal
+		currLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
+		currLayout.VerticalAlignment = Enum.VerticalAlignment.Top
+		currLayout.Padding = UDim.new(0, c.Gap)
+		for _, pill in ipairs(currencyPills) do
+			pill.Size = UDim2.fromOffset(c.PillW, c.PillH)
 		end
-		profileCard.Size = UDim2.fromOffset(profileW, profileH)
-		profileCard.Position = UDim2.new(0, margin, 0, if short then 10 else 14)
-
-		locPill.Size = UDim2.fromOffset(profileW, if short then 24 else 28)
-		locPill.Position = UDim2.new(0, margin, 0, profileCard.Position.Y.Offset + profileH + 6)
-
-		local stackBottom = locPill.Position.Y.Offset + locPill.Size.Y.Offset
-
-		if compact or short then
-			local currW = math.min(w - margin * 2, 496)
-			currContainer.AnchorPoint = Vector2.new(0, 0)
-			currContainer.Position = UDim2.new(0, margin, 0, stackBottom + 6)
-			currContainer.Size = UDim2.fromOffset(currW, 32)
-			currLayout.Padding = UDim.new(0, 6)
-			local pillW = math.floor((currW - 12) / 3)
-			local mini = pillW < 125
-			for _, pill in ipairs(currencyPills) do
-				pill.Size = UDim2.fromOffset(pillW, 30)
+		local desktopCurrency = layout.Mode == "desktop"
+		for _, spec in ipairs(currencySpecs) do
+			local lbl = currencyLabels[spec.Attr]
+			local val = currencyValues[spec.Attr]
+			local gem = currencyGems[spec.Attr]
+			if lbl and val and gem then
+				local iconSize = if desktopCurrency then 10 elseif c.Vertical then 6 else 7
+				local iconX = if desktopCurrency then 10 elseif c.Vertical then 6 else 5
+				gem.Size = UDim2.fromOffset(iconSize, iconSize)
+				gem.Position = UDim2.new(0, iconX, 0.5, -iconSize / 2)
+				local labelX = iconX + iconSize + 3
+				local labelW = math.max(16, math.floor((c.PillW - labelX - 5) * 0.56))
+				lbl.Text = if c.ShortLabel then spec.Short else spec.Label
+				lbl.TextSize = if desktopCurrency then 10 else 9
+				lbl.Position = UDim2.fromOffset(labelX, 0)
+				lbl.Size = UDim2.new(0, labelW, 1, 0)
+				val.Position = UDim2.fromOffset(labelX + labelW + 2, 0)
+				val.Size = UDim2.new(1, -(labelX + labelW + 2) - 5, 1, 0)
+				val.TextSize = if desktopCurrency then 14 elseif c.Vertical then 11 else 12
 			end
-			for _, spec in ipairs(currencySpecs) do
-				local lbl = currencyLabels[spec.Attr]
-				local val = currencyValues[spec.Attr]
-				local gem = currencyGems[spec.Attr]
-				if lbl and val and gem then
-					if mini then
-						gem.Size = UDim2.fromOffset(9, 9)
-						gem.Position = UDim2.new(0, 8, 0.5, -5)
-						lbl.Text = spec.Short
-						lbl.TextSize = 8
-						lbl.Position = UDim2.new(0, 22, 0, 0)
-						lbl.Size = UDim2.new(0.34, 0, 1, 0)
-						val.Position = UDim2.new(0.36, 4, 0, 0)
-						val.Size = UDim2.new(0.64, -10, 1, 0)
-						val.TextSize = if pillW < 100 then 12 else 13
-					else
-						gem.Size = UDim2.fromOffset(11, 11)
-						gem.Position = UDim2.new(0, 11, 0.5, -5)
-						lbl.Text = spec.Label
-						lbl.TextSize = 10
-						lbl.Position = UDim2.new(0, 25, 0, 0)
-						lbl.Size = UDim2.new(0.42, 0, 1, 0)
-						val.Position = UDim2.new(0.44, 2, 0, 0)
-						val.Size = UDim2.new(0.56, -12, 1, 0)
-						val.TextSize = 14
-					end
-				end
-			end
+		end
+
+		-- --- Navigation: dedicated top band; single row or 3x2 grid ---
+		local n = layout.Nav
+		sideRail.AnchorPoint = Vector2.new(0, 0)
+		sideRail.Position = UDim2.fromOffset(n.X, n.Y)
+		sideRail.Size = UDim2.fromOffset(n.W, n.H)
+		sideGrid.CellSize = UDim2.fromOffset(n.ButtonW, n.ButtonH)
+		sideGrid.CellPadding = UDim2.fromOffset(n.Gap, if n.Grid then n.Gap else 0)
+		sideGrid.FillDirectionMaxCells = n.Columns
+		sideGrid.HorizontalAlignment = Enum.HorizontalAlignment.Center
+		sideGrid.VerticalAlignment = if n.Grid then Enum.VerticalAlignment.Top else Enum.VerticalAlignment.Center
+		for _, btn in ipairs(navButtonFrames) do
+			btn.Size = UDim2.fromOffset(n.ButtonW, n.ButtonH)
+			btn.TextScaled = false
+			btn.TextSize = n.FontSize
+			btn.TextTruncate = Enum.TextTruncate.None
+		end
+
+		-- --- Ability dock: bottom-right on mobile/tablet, bottom-center on desktop ---
+		local d = layout.Dock
+		dock.AnchorPoint = Vector2.new(0, 0)
+		dock.Position = UDim2.fromOffset(d.X, d.Y)
+		dock.Size = UDim2.fromOffset(d.W, d.H)
+		dockLayout.Padding = UDim.new(0, d.Gap)
+		djSlot.Size = UDim2.fromOffset(d.SlotW[1], d.SlotH)
+		dashBtn.Size = UDim2.fromOffset(d.SlotW[2], d.SlotH)
+		mSlot.Size = UDim2.fromOffset(d.SlotW[3], d.SlotH)
+		gSlot.Size = UDim2.fromOffset(d.SlotW[4], d.SlotH)
+		if d.Compact then
+			local mainSize = if d.SlotH < 54 then 10 else 11
+			djTitle.TextSize = mainSize
+			djSub.TextSize = 9
+			dashTitle.TextSize = mainSize
+			dashKey.TextSize = 9
+			mTitle.TextSize = 9
+			mStatus.TextSize = 9
+			gTitle.TextSize = 9
+			gStatus.TextSize = 9
 		else
-			currContainer.AnchorPoint = Vector2.new(1, 0)
-			currContainer.Position = UDim2.new(1, -210, 0, 14)
-			currContainer.Size = UDim2.fromOffset(496, 36)
-			currLayout.Padding = UDim.new(0, 8)
-			for _, pill in ipairs(currencyPills) do
-				pill.Size = UDim2.fromOffset(156, 34)
-			end
-			for _, spec in ipairs(currencySpecs) do
-				local lbl = currencyLabels[spec.Attr]
-				local val = currencyValues[spec.Attr]
-				local gem = currencyGems[spec.Attr]
-				if lbl and val and gem then
-					gem.Size = UDim2.fromOffset(12, 12)
-					gem.Position = UDim2.new(0, 13, 0.5, -6)
-					lbl.Text = spec.Label
-					lbl.TextSize = 10
-					lbl.Position = UDim2.new(0, 32, 0, 0)
-					lbl.Size = UDim2.new(0.55, 0, 1, 0)
-					val.Position = UDim2.new(0.6, 0, 0, 0)
-					val.Size = UDim2.new(0.4, -14, 1, 0)
-					val.TextSize = 15
-				end
-			end
+			djTitle.TextSize = 11
+			djSub.TextSize = 10
+			dashTitle.TextSize = 12
+			dashKey.TextSize = 10
+			mTitle.TextSize = 10
+			mStatus.TextSize = 9
+			gTitle.TextSize = 10
+			gStatus.TextSize = 9
 		end
 
-		-- Remember the bottom of the top UI stack so overlays (toast, boss bar,
-		-- trial HUD) share one non-overlapping layout computed above.
-		topStackBottom = overlayLayout.TopStackBottom
-		toastVisibleY = overlayLayout.Toast.Y
-
-		-- Navigation rail: horizontal top-right on short landscape, vertical left otherwise.
-		if short and w >= 560 then
-			local navW = math.clamp(w - profileW - margin * 3, 210, 430)
-			sideRail.AnchorPoint = Vector2.new(1, 0)
-			sideRail.Position = UDim2.new(1, -margin, 0, 10)
-			sideRail.Size = UDim2.fromOffset(navW, 34)
-			sideLayout.FillDirection = Enum.FillDirection.Horizontal
-			sideLayout.Padding = UDim.new(0, 5)
-			sideLayout.HorizontalAlignment = Enum.HorizontalAlignment.Right
-			local navCount = math.max(1, #navButtonFrames)
-			local navPad = sideLayout.Padding.Offset
-			for _, btn in ipairs(navButtonFrames) do
-				btn.Size = UDim2.new(1 / navCount, -(navPad * (navCount - 1)) / navCount, 1, 0)
-				btn.TextSize = 10
-				btn.TextScaled = true
-			end
-		else
-			local railW = if compact then 118 else 134
-			local btnH = if compact then 34 else 38
-			local gap = if compact then 7 else 9
-			sideRail.AnchorPoint = Vector2.new(0, 0.5)
-			sideRail.Position = UDim2.new(0, margin, if short then 0.58 else 0.54, 0)
-			local navCount = math.max(1, #navButtonFrames)
-			sideRail.Size = UDim2.fromOffset(railW, navCount * btnH + (navCount - 1) * gap)
-			sideLayout.FillDirection = Enum.FillDirection.Vertical
-			sideLayout.Padding = UDim.new(0, gap)
-			sideLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
-			for _, btn in ipairs(navButtonFrames) do
-				btn.Size = UDim2.new(1, 0, 0, btnH)
-				btn.TextSize = 12
-				btn.TextScaled = true
-			end
-		end
-
-		-- Ability dock: bottom-right on mobile portrait (right-thumb reach, away from
-		-- center gameplay area and left thumbstick), bottom-center on desktop/tablet.
-		local isMobilePortrait = compact and h > w
-		local dockW = math.min(470, w - margin * 2)
-		local dockH = 70
-		if isMobilePortrait then
-			dock.AnchorPoint = Vector2.new(1, 1)
-			dock.Position = UDim2.new(1, -margin, 1, -(if short then 8 else 14))
-			dock.Size = UDim2.fromOffset(math.min(300, w - margin * 2), dockH)
-			dockLayout.Padding = UDim.new(0, 6)
-			local inner = dock.Size.X.Offset - 12
-			local wDj = math.floor(inner * 0.26)
-			local wDash = math.floor(inner * 0.36)
-			local wMag = math.floor(inner * 0.18)
-			local wGlide = inner - wDj - wDash - wMag
-			djSlot.Size = UDim2.fromOffset(math.max(wDj, 62), 54)
-			dashBtn.Size = UDim2.fromOffset(math.max(wDash, 76), 54)
-			mSlot.Size = UDim2.fromOffset(math.max(wMag, 52), 54)
-			gSlot.Size = UDim2.fromOffset(math.max(wGlide, 62), 54)
-		else
-			dock.AnchorPoint = Vector2.new(0.5, 1)
-			dock.Position = UDim2.new(0.5, 0, 1, -(if short then 8 else 14))
-			dock.Size = UDim2.fromOffset(dockW, dockH)
-			if compact then
-				dockLayout.Padding = UDim.new(0, 6)
-				local inner = dockW - 18
-				local wDj = math.floor(inner * 0.22)
-				local wDash = math.floor(inner * 0.30)
-				local wMag = math.floor(inner * 0.22)
-				local wGlide = inner - wDj - wDash - wMag
-				djSlot.Size = UDim2.fromOffset(wDj, 54)
-				dashBtn.Size = UDim2.fromOffset(wDash, 54)
-				mSlot.Size = UDim2.fromOffset(wMag, 54)
-				gSlot.Size = UDim2.fromOffset(wGlide, 54)
-			else
-				dockLayout.Padding = UDim.new(0, 10)
-				djSlot.Size = UDim2.fromOffset(86, 56)
-				dashBtn.Size = UDim2.fromOffset(108, 56)
-				mSlot.Size = UDim2.fromOffset(78, 56)
-				gSlot.Size = UDim2.fromOffset(88, 56)
-			end
-		end
-
-		-- Other overlays share the coordinated layout (no mutual overlap, clear of dock).
+		-- --- Shared overlays: toast, boss bar and trial HUD ---
+		topStackBottom = layout.TopStackBottom
+		local toastRect = layout.Toast
+		local toastY = activeToastY(layout)
 		toast.AnchorPoint = Vector2.new(0, 0)
-		toast.Position = UDim2.new(0, overlayLayout.Toast.X, 0, overlayLayout.Toast.Y)
-		toast.Size = UDim2.fromOffset(overlayLayout.Toast.W, overlayLayout.Toast.H)
-		if toastLabel then
-			toastLabel.TextSize = if overlayLayout.Toast.W < 260 then 11 else 13
-		end
+		toast.Position = UDim2.fromOffset(toastRect.X, toastY)
+		toastVisibleY = toastY
+		toast.Size = UDim2.fromOffset(toastRect.W, toastRect.H)
+		toastLabel.TextSize = if toastRect.W < 230 or toastRect.H <= 36 then 10 elseif toastRect.W < 300 or toastRect.H <= 38 then 11 else 13
+
+		local bossRect = layout.Boss
 		bf.AnchorPoint = Vector2.new(0, 0)
-		bf.Position = UDim2.new(0, overlayLayout.Boss.X, 0, overlayLayout.Boss.Y)
-		bf.Size = UDim2.fromOffset(overlayLayout.Boss.W, overlayLayout.Boss.H)
-		local narrowBoss = overlayLayout.Boss.W < 300
-		local compactBoss = overlayLayout.Boss.H < 58
-		local rowY = if compactBoss then 2 else 7
-		local rowH = if compactBoss then 18 else 22
-		bName.Position = UDim2.new(0, 14, 0, rowY)
-		bName.Size = if narrowBoss then UDim2.new(0.62, -12, 0, rowH) else UDim2.new(0.66, -12, 0, rowH)
-		bName.TextScaled = narrowBoss
-		bHpTxt.Position = UDim2.new(if narrowBoss then 0.62 else 0.66, 0, 0, rowY)
-		bHpTxt.Size = if narrowBoss then UDim2.new(0.38, -12, 0, rowH) else UDim2.new(0.34, -14, 0, rowH)
-		bHpTxt.TextScaled = narrowBoss
-		bBg.Position = UDim2.new(0, 14, 0, if compactBoss then 22 else 34)
-		bBg.Size = UDim2.new(1, -28, 0, if compactBoss then 12 else 16)
-		modal.Size = UDim2.fromOffset(math.min(440, w - margin * 2), math.min(310, h - 110))
-		transitionTitle.TextSize = if compact then 24 else 34
-		transitionSub.TextSize = if compact then 13 else 15
+		bf.Position = UDim2.fromOffset(bossRect.X, bossRect.Y)
+		bf.Size = UDim2.fromOffset(bossRect.W, bossRect.H)
+		local narrowBoss = bossRect.W < 300
+		local tightBoss = bossRect.H < 46
+		local compactBoss = bossRect.H < 56
+		local rowY = if tightBoss then 1 elseif compactBoss then 4 else 7
+		local rowH = if tightBoss then (if bossRect.H < 40 then 13 else 15) elseif compactBoss then 17 else 21
+		local barY = rowY + rowH + 2
+		local barH = math.max(6, math.min(12, bossRect.H - barY - 4))
+		local scaledBossText = narrowBoss or tightBoss or compactBoss
+		bName.Position = UDim2.new(0, 12, 0, rowY)
+		bName.Size = if narrowBoss then UDim2.new(0.60, -10, 0, rowH) else UDim2.new(0.66, -12, 0, rowH)
+		bName.TextScaled = scaledBossText
+		if not scaledBossText then
+			bName.TextSize = 13
+		end
+		bHpTxt.Position = UDim2.new(if narrowBoss then 0.60 else 0.66, 0, 0, rowY)
+		bHpTxt.Size = if narrowBoss then UDim2.new(0.40, -10, 0, rowH) else UDim2.new(0.34, -14, 0, rowH)
+		bHpTxt.TextScaled = scaledBossText
+		if not scaledBossText then
+			bHpTxt.TextSize = 12
+		end
+		bBg.Position = UDim2.fromOffset(12, barY)
+		bBg.Size = UDim2.new(1, -24, 0, barH)
+
+		modal.AnchorPoint = Vector2.new(0.5, 0.5)
+		modal.Position = UDim2.fromScale(0.5, 0.5)
+		modal.Size = UDim2.fromOffset(math.min(440, layout.Panel.W), math.min(310, layout.Panel.H))
+		transitionTitle.TextSize = if layout.Compact then 24 else 34
+		transitionSub.TextSize = if layout.Compact then 13 else 15
+
+		for _, cb in ipairs(layoutListeners) do
+			local ok, err = pcall(cb)
+			if not ok then
+				warn("[HUDController] layout listener error: " .. tostring(err))
+			end
+		end
 	end
 
+	refreshResponsiveLayout = applyResponsiveLayout
+
+	-- Viewport bindings are created once per screen and the previous camera
+	-- connection is always disconnected before re-binding on camera changes.
+	local cameraConnection: RBXScriptConnection? = nil
 	local function bindViewport(cam: Camera)
-		cam:GetPropertyChangedSignal("ViewportSize"):Connect(applyResponsiveLayout)
-		screenGui:GetPropertyChangedSignal("AbsoluteSize"):Connect(applyResponsiveLayout)
+		if cameraConnection then
+			cameraConnection:Disconnect()
+			cameraConnection = nil
+		end
+		if cam then
+			cameraConnection = cam:GetPropertyChangedSignal("ViewportSize"):Connect(applyResponsiveLayout)
+		end
 		applyResponsiveLayout()
 	end
+	screenGui:GetPropertyChangedSignal("AbsoluteSize"):Connect(applyResponsiveLayout)
 	if workspace.CurrentCamera then
 		bindViewport(workspace.CurrentCamera)
 	end

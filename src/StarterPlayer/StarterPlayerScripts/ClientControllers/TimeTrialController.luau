@@ -32,9 +32,12 @@ local trialCheckpointLabels: { TextLabel } = {}
 local trialStartButton: TextButton? = nil
 
 local recordsPanel: Frame? = nil
+local recordsTitleLabel: TextLabel? = nil
+local recordsCloseButton: TextButton? = nil
 local recordsPBLabel: TextLabel? = nil
 local recordsLastLabel: TextLabel? = nil
-local recordsLeaderboardFrame: Frame? = nil
+local recordsLeaderboardLabel: TextLabel? = nil
+local recordsLeaderboardFrame: ScrollingFrame? = nil
 
 local currentState: string = "Idle"
 local elapsedStartTime: number? = nil
@@ -90,6 +93,9 @@ local function createTrialHUD()
 	gui.Name = "TimeTrialHUD"
 	gui.ResetOnSpawn = false
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	pcall(function()
+		gui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
+	end)
 	gui.Parent = playerGui
 
 	-- Trial state HUD (shown during Armed/Running/Completed)
@@ -160,8 +166,8 @@ local function createTrialHUD()
 
 	local closeBtn = Instance.new("TextButton")
 	closeBtn.Name = "Close"
-	closeBtn.Size = UDim2.new(0, 24, 0, 24)
-	closeBtn.Position = UDim2.new(1, -30, 0, 8)
+	closeBtn.Size = UDim2.new(0, 36, 0, 36)
+	closeBtn.Position = UDim2.new(1, -44, 0, 8)
 	closeBtn.BackgroundColor3 = Theme.Colors.SecondaryBackground
 	closeBtn.Font = Theme.Fonts.Heading
 	closeBtn.Text = "X"
@@ -206,45 +212,45 @@ local function applyTrialHudCompact(compact: boolean, height: number)
 		timer.TextSize = 15
 		timer.TextXAlignment = Enum.TextXAlignment.Right
 		close.Position = UDim2.new(1, -22, 0, 2)
-		close.Size = UDim2.new(0, 16, 0, 16)
+		close.Size = UDim2.new(0, 18, 0, 18)
 		close.TextSize = 10
 	elseif compact then
-		title.Position = UDim2.new(0, 10, 0, 4)
-		title.Size = UDim2.new(0, 108, 0, 16)
+		title.Position = UDim2.new(0, 12, 0, 6)
+		title.Size = UDim2.new(0, 110, 0, 16)
 		title.TextSize = 11
-		status.Position = UDim2.new(0, 10, 0, 21)
-		status.Size = UDim2.new(0, 108, 0, 16)
+		status.Position = UDim2.new(0, 12, 0, 22)
+		status.Size = UDim2.new(0, 110, 0, 15)
 		status.TextSize = 10
 		if checkpoint then
-			checkpoint.Position = UDim2.new(0, 10, 0, 39)
-			checkpoint.Size = UDim2.new(0, 108, 0, 16)
+			checkpoint.Position = UDim2.new(0, 12, 0, 40)
+			checkpoint.Size = UDim2.new(0, 110, 0, 15)
 			checkpoint.TextSize = 10
 		end
-		timer.Position = UDim2.new(0, 120, 0, 14)
-		timer.Size = UDim2.new(1, -150, 0, 40)
+		timer.Position = UDim2.new(0, 130, 0, 10)
+		timer.Size = UDim2.new(1, -168, 0, 42)
 		timer.TextSize = 22
 		timer.TextXAlignment = Enum.TextXAlignment.Right
-		close.Position = UDim2.new(1, -28, 0, 4)
-		close.Size = UDim2.new(0, 22, 0, 22)
-		close.TextSize = 12
+		close.Position = UDim2.new(1, -44, 0, 4)
+		close.Size = UDim2.new(0, 36, 0, 36)
+		close.TextSize = 13
 	else
-		title.Position = UDim2.new(0, 10, 0, 8)
-		title.Size = UDim2.new(1, -20, 0, 24)
+		title.Position = UDim2.new(0, 12, 0, 8)
+		title.Size = UDim2.new(1, -64, 0, 24)
 		title.TextSize = 14
-		status.Position = UDim2.new(0, 10, 0, 34)
-		status.Size = UDim2.new(1, -20, 0, 20)
+		status.Position = UDim2.new(0, 12, 0, 34)
+		status.Size = UDim2.new(1, -24, 0, 20)
 		status.TextSize = 12
-		timer.Position = UDim2.new(0, 10, 0, 56)
-		timer.Size = UDim2.new(1, -20, 0, 32)
+		timer.Position = UDim2.new(0, 12, 0, 56)
+		timer.Size = UDim2.new(1, -24, 0, 32)
 		timer.TextSize = 28
 		timer.TextXAlignment = Enum.TextXAlignment.Center
 		if checkpoint then
-			checkpoint.Position = UDim2.new(0, 10, 0, 90)
-			checkpoint.Size = UDim2.new(1, -20, 0, 20)
+			checkpoint.Position = UDim2.new(0, 12, 0, 90)
+			checkpoint.Size = UDim2.new(1, -24, 0, 20)
 			checkpoint.TextSize = 11
 		end
-		close.Position = UDim2.new(1, -30, 0, 8)
-		close.Size = UDim2.new(0, 24, 0, 24)
+		close.Position = UDim2.new(1, -48, 0, 8)
+		close.Size = UDim2.new(0, 36, 0, 36)
 		close.TextSize = 14
 	end
 end
@@ -352,6 +358,9 @@ local function createRecordsPanel()
 	gui.Name = "TimeTrialRecords"
 	gui.ResetOnSpawn = false
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	pcall(function()
+		gui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
+	end)
 	gui.Parent = playerGui
 
 	local panel = Instance.new("Frame")
@@ -377,7 +386,9 @@ local function createRecordsPanel()
 	title.TextColor3 = Theme.Colors.Cyan
 	title.TextSize = 18
 	title.TextXAlignment = Enum.TextXAlignment.Left
+	title.TextTruncate = Enum.TextTruncate.AtEnd
 	title.Parent = panel
+	recordsTitleLabel = title
 
 	local closeBtn = Instance.new("TextButton")
 	closeBtn.Name = "Close"
@@ -395,6 +406,7 @@ local function createRecordsPanel()
 	closeBtn.Activated:Connect(function()
 		panel.Visible = false
 	end)
+	recordsCloseButton = closeBtn
 
 	-- Personal Best
 	local pbLabel = Instance.new("TextLabel")
@@ -435,14 +447,20 @@ local function createRecordsPanel()
 	lbLabel.TextSize = 13
 	lbLabel.TextXAlignment = Enum.TextXAlignment.Left
 	lbLabel.Parent = panel
+	recordsLeaderboardLabel = lbLabel
 
-	local lbFrame = Instance.new("Frame")
+	local lbFrame = Instance.new("ScrollingFrame")
 	lbFrame.Name = "LeaderboardFrame"
 	lbFrame.Size = UDim2.new(1, -44, 0, 160)
 	lbFrame.Position = UDim2.new(0, 22, 0, 160)
 	lbFrame.BackgroundColor3 = Theme.Colors.SecondaryBackground
 	lbFrame.BackgroundTransparency = 0.5
 	lbFrame.BorderSizePixel = 0
+	lbFrame.ScrollBarThickness = 4
+	lbFrame.ScrollBarImageColor3 = Theme.Colors.Cyan
+	lbFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	lbFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+	lbFrame.ScrollingDirection = Enum.ScrollingDirection.Y
 	lbFrame.Parent = panel
 	makeCorner(lbFrame, Theme.CornerRadius.Medium)
 	recordsLeaderboardFrame = lbFrame
@@ -453,6 +471,70 @@ local function createRecordsPanel()
 	lbList.Parent = lbFrame
 
 	recordsPanel = panel
+end
+
+-- Fit the records panel inside the shared HUD panel bounds and compact its
+-- header rows on short landscape screens. The leaderboard scrolls vertically.
+local function applyRecordsPanelLayout()
+	if not recordsPanel then
+		return
+	end
+	local bounds = nil
+	if hudRef and hudRef.GetHUDLayout then
+		local layout = hudRef.GetHUDLayout()
+		if layout and layout.Panel then
+			bounds = layout.Panel
+		end
+	end
+	local w = 520
+	local h = 380
+	if bounds then
+		w = math.min(520, bounds.W)
+		h = math.min(380, bounds.H)
+	end
+	recordsPanel.Size = UDim2.fromOffset(w, h)
+	local compact = h < 350
+	local title = recordsTitleLabel
+	local close = recordsCloseButton
+	local pb = recordsPBLabel
+	local last = recordsLastLabel
+	local lbLabel = recordsLeaderboardLabel
+	if title then
+		title.Position = UDim2.fromOffset(if compact then 16 else 22, if compact then 8 else 14)
+		title.Size = UDim2.new(1, -(if compact then 64 else 80), 0, if compact then 28 else 36)
+		title.TextSize = if compact then 15 else 18
+	end
+	if close then
+		close.Size = UDim2.fromOffset(36, 36)
+		close.Position = UDim2.new(1, -(if compact then 44 else 48), 0, if compact then 8 else 14)
+	end
+	local pbY = if compact then 38 else 62
+	local pbH = if compact then 30 else 40
+	if pb then
+		pb.Position = UDim2.fromOffset(if compact then 16 else 22, pbY)
+		pb.Size = UDim2.new(1, -32, 0, pbH)
+		pb.TextSize = if compact then 13 else 16
+	end
+	local lastY = pbY + pbH
+	local lastH = if compact then 18 else 22
+	if last then
+		last.Position = UDim2.fromOffset(if compact then 16 else 22, lastY)
+		last.Size = UDim2.new(1, -32, 0, lastH)
+		last.TextSize = if compact then 10 else 12
+	end
+	local lbY = lastY + lastH + 2
+	local lbH = if compact then 18 else 22
+	if lbLabel then
+		lbLabel.Position = UDim2.fromOffset(if compact then 16 else 22, lbY)
+		lbLabel.Size = UDim2.new(1, -32, 0, lbH)
+		lbLabel.TextSize = if compact then 11 else 13
+	end
+	if recordsLeaderboardFrame then
+		local frameY = lbY + lbH + 2
+		local pad = if compact then 10 else 18
+		recordsLeaderboardFrame.Position = UDim2.fromOffset(if compact then 16 else 22, frameY)
+		recordsLeaderboardFrame.Size = UDim2.new(1, -(if compact then 32 else 44), 1, -(frameY + pad))
+	end
 end
 
 local function updateRecordsUI(personalBestMs: number?, lastRunMs: number?, entries: any?)
@@ -485,7 +567,7 @@ local function updateRecordsUI(personalBestMs: number?, lastRunMs: number?, entr
 			for i, entry in ipairs(entries) do
 				if i > 10 then break end
 				local row = Instance.new("TextLabel")
-				row.Size = UDim2.new(1, -8, 0, 20)
+				row.Size = UDim2.new(1, -12, 0, 20)
 				row.BackgroundTransparency = 1
 				row.Font = Theme.Fonts.Body
 				row.TextSize = 12
@@ -499,7 +581,7 @@ local function updateRecordsUI(personalBestMs: number?, lastRunMs: number?, entr
 
 		if not entries or #entries == 0 then
 			local empty = Instance.new("TextLabel")
-			empty.Size = UDim2.new(1, -8, 0, 20)
+			empty.Size = UDim2.new(1, -12, 0, 20)
 			empty.BackgroundTransparency = 1
 			empty.Font = Theme.Fonts.Body
 			empty.TextSize = 12
@@ -558,6 +640,7 @@ function TimeTrialController.ShowRecordsPanel(show: boolean)
 	if not recordsPanel then
 		createRecordsPanel()
 	end
+	applyRecordsPanelLayout()
 	recordsPanel.Visible = true
 
 	-- Bump the generation so any earlier pending request's stale response
@@ -640,20 +723,28 @@ function TimeTrialController.Init(remotes: any, hudController: any)
 		-- Records will be handled via ProgressionUIController tab
 	end
 
-	-- Reposition the trial HUD responsively on viewport changes using the shared
-	-- overlay layout from HUDController (never overlaps toast, boss bar, or dock).
+	-- Reposition the trial HUD and Records panel whenever HUDController
+	-- recomputes the shared layout (viewport, camera, or safe-area changes).
+	local function refreshTrialLayout()
+		applyTrialHudLayout()
+		applyRecordsPanelLayout()
+	end
+	if hudRef and hudRef.BindLayoutChanged then
+		hudRef.BindLayoutChanged(refreshTrialLayout)
+	end
+
+	-- Keep a single camera connection as a fallback for environments where the
+	-- HUD layout listener is unavailable; never accumulate connections on rebind.
+	local cameraConnection: RBXScriptConnection? = nil
 	local function bindTrialViewport(cam: Camera)
-		local function update()
-			local vp = if cam then cam.ViewportSize else Vector2.new(1280, 720)
-			local h = math.max(240, vp.Y)
-			local w = math.max(240, vp.X)
-			local compact = w < 1040
-			local topStackBottom = if hudRef and hudRef.GetTopStackBottom then hudRef.GetTopStackBottom() else 0
-			trialHudY = if compact then (if topStackBottom > 0 then topStackBottom + 12 else math.max(160, math.floor(h * 0.18))) else 184
-			applyTrialHudLayout()
+		if cameraConnection then
+			cameraConnection:Disconnect()
+			cameraConnection = nil
 		end
-		cam:GetPropertyChangedSignal("ViewportSize"):Connect(update)
-		update()
+		if cam then
+			cameraConnection = cam:GetPropertyChangedSignal("ViewportSize"):Connect(refreshTrialLayout)
+		end
+		refreshTrialLayout()
 	end
 	if workspace.CurrentCamera then
 		bindTrialViewport(workspace.CurrentCamera)
@@ -663,6 +754,7 @@ function TimeTrialController.Init(remotes: any, hudController: any)
 			bindTrialViewport(workspace.CurrentCamera)
 		end
 	end)
+	refreshTrialLayout()
 end
 
 return TimeTrialController

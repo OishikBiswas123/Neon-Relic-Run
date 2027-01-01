@@ -19,6 +19,7 @@ local scrollFrame: ScrollingFrame? = nil
 local activeTab: string? = nil
 local latestData: any = nil
 local remotesRef: Folder? = nil
+local hudRef: any = nil
 
 local petById: { [string]: any } = {}
 for _, p in ipairs(PetsConfig.Pets) do
@@ -451,13 +452,37 @@ local function applyModalLayout()
 	if not modalRoot then
 		return
 	end
-	local cam = workspace.CurrentCamera
-	local vp = if cam then cam.ViewportSize else Vector2.new(1280, 720)
-	local w = math.max(240, vp.X)
-	local h = math.max(240, vp.Y)
-	modalRoot.Size = UDim2.fromOffset(math.min(560, w - 24), math.min(410, h - 80))
+	-- Prefer the shared HUD panel bounds so every modal/overlay uses the same
+	-- usable-safe-area rectangle. Fall back to ScreenGui.AbsoluteSize, then to
+	-- the camera viewport when the ScreenGui is unavailable.
+	local panelW = 560
+	local panelH = 410
+	local bounds = nil
+	if hudRef and hudRef.GetPanelBounds then
+		bounds = hudRef.GetPanelBounds()
+	end
+	if bounds then
+		panelW = math.min(560, bounds.W)
+		panelH = math.min(410, bounds.H)
+	else
+		local usable = nil
+		local parent = modalRoot.Parent
+		if parent and parent:IsA("ScreenGui") then
+			local as = parent.AbsoluteSize
+			if as.X >= 200 and as.Y >= 200 then
+				usable = as
+			end
+		end
+		if not usable then
+			local cam = workspace.CurrentCamera
+			usable = if cam then cam.ViewportSize else Vector2.new(1280, 720)
+		end
+		panelW = math.min(560, math.max(200, usable.X - 24))
+		panelH = math.min(410, math.max(160, usable.Y - 24))
+	end
+	modalRoot.Size = UDim2.fromOffset(panelW, panelH)
 	if titleLabel then
-		titleLabel.TextSize = if w < 430 then 16 else 18
+		titleLabel.TextSize = if panelW < 430 then 16 else 18
 	end
 	if modalRoot.Visible then
 		refresh()
@@ -476,8 +501,9 @@ function ProgressionUIController.OnProgressionSynced(snapshot: any)
 	refresh()
 end
 
-function ProgressionUIController.Init(screenGui: ScreenGui, remotes: Folder)
+function ProgressionUIController.Init(screenGui: ScreenGui, remotes: Folder, hudController: any?)
 	remotesRef = remotes
+	hudRef = hudController
 
 	local modal = Instance.new("Frame")
 	modal.Name = "ProgressionModal"
@@ -508,8 +534,8 @@ function ProgressionUIController.Init(screenGui: ScreenGui, remotes: Folder)
 	titleLabel = tLbl
 
 	local closeBtn = Instance.new("TextButton")
-	closeBtn.Size = UDim2.new(0, 34, 0, 34)
-	closeBtn.Position = UDim2.new(1, -46, 0, 14)
+	closeBtn.Size = UDim2.new(0, 36, 0, 36)
+	closeBtn.Position = UDim2.new(1, -50, 0, 14)
 	closeBtn.BackgroundColor3 = Theme.Colors.SecondaryBackground
 	closeBtn.Font = Theme.Fonts.Heading
 	closeBtn.Text = "X"
@@ -540,8 +566,21 @@ function ProgressionUIController.Init(screenGui: ScreenGui, remotes: Folder)
 	layout.Padding = UDim.new(0, 10)
 	layout.Parent = scroll
 
+	-- Single shared layout subscription plus cleanup-safe camera rebinding.
+	if hudRef and hudRef.BindLayoutChanged then
+		hudRef.BindLayoutChanged(applyModalLayout)
+	end
+	screenGui:GetPropertyChangedSignal("AbsoluteSize"):Connect(applyModalLayout)
+
+	local cameraConnection: RBXScriptConnection? = nil
 	local function bindViewport(cam: Camera)
-		cam:GetPropertyChangedSignal("ViewportSize"):Connect(applyModalLayout)
+		if cameraConnection then
+			cameraConnection:Disconnect()
+			cameraConnection = nil
+		end
+		if cam then
+			cameraConnection = cam:GetPropertyChangedSignal("ViewportSize"):Connect(applyModalLayout)
+		end
 		applyModalLayout()
 	end
 	if workspace.CurrentCamera then
@@ -552,6 +591,7 @@ function ProgressionUIController.Init(screenGui: ScreenGui, remotes: Folder)
 			bindViewport(workspace.CurrentCamera)
 		end
 	end)
+	applyModalLayout()
 end
 
 return ProgressionUIController
